@@ -201,11 +201,37 @@ export function createRunExecutor(deps: RunExecutionDeps) {
       );
     };
 
+    // After any await before spawn: a canceled run must not start dotnet or touch shared state.
+    // Effects applied before the cancel arrived are not rolled back.
+    const stopIfCanceledBeforeStart = (): boolean => {
+      if (opts?.debug || !controller.signal.aborted) {
+        return false;
+      }
+      writeRunTerminal(`\n${formatRunCanceledLine({ forced: false })}\n`);
+      if (deps.getActiveRun() === controller) {
+        deps.notifyPostRunFeedback({
+          canceled: true,
+          debug: false,
+          outputBuffer: "",
+          exitCode: null,
+        });
+      } else if (operationId) {
+        trace("run.stale.skipped", {
+          operationId,
+          source: "command",
+          controllerId: controllerIdOf(controller),
+          phase: "pre-start",
+        });
+      }
+      return true;
+    };
+
     const settings = readSettings();
     const currentStage = deps.getStage();
     const currentMode = deps.getMode();
     if (!deps.getProjectContext()) {
-      if (!(await deps.selectProject())) {
+      const selected = await deps.selectProject();
+      if (stopIfCanceledBeforeStart() || !selected) {
         releaseRunLock();
         return;
       }
@@ -248,7 +274,7 @@ export function createRunExecutor(deps: RunExecutionDeps) {
         tagGroups: deps.treeProvider.getTagGroups(),
         estimatedLeafCount: totalExpected ?? 0,
       });
-      if (nudge.action === "cancel") {
+      if (stopIfCanceledBeforeStart() || nudge.action === "cancel") {
         releaseRunLock();
         return;
       }
@@ -309,6 +335,10 @@ export function createRunExecutor(deps: RunExecutionDeps) {
         writeRunTerminal(chunk);
       },
     });
+    if (stopIfCanceledBeforeStart()) {
+      releaseRunLock();
+      return;
+    }
     if (!preflight.proceed) {
       deps.setRunNotStartedNotice({
         reason: preflight.reason,
@@ -333,6 +363,10 @@ export function createRunExecutor(deps: RunExecutionDeps) {
       writeRunTerminal(`${phrase}\n`);
       const runAndBuild = deps.tr("action.runAndBuild");
       const choice = await vscode.window.showWarningMessage(phrase, runAndBuild);
+      if (stopIfCanceledBeforeStart()) {
+        releaseRunLock();
+        return;
+      }
       if (choice !== runAndBuild) {
         deps.setRunNotStartedNotice({ reason: "outputs-missing" });
         releaseRunLock();
@@ -375,6 +409,23 @@ export function createRunExecutor(deps: RunExecutionDeps) {
         let lastProgressState: LiveProgressState | undefined;
         let holdListedZeroNotice = false;
         let quietTimer: ReturnType<typeof setTimeout> | undefined;
+        const staleSkipped = new Set<"progress" | "results">();
+        // Lock held but replaced (force-unlock): keep settling, skip shared writes.
+        const isStaleRun = (phase: "progress" | "results"): boolean => {
+          if (!runLockHeld || deps.getActiveRun() === controller) {
+            return false;
+          }
+          if (operationId && !staleSkipped.has(phase)) {
+            staleSkipped.add(phase);
+            trace("run.stale.skipped", {
+              operationId,
+              source: "command",
+              controllerId: controllerIdOf(controller),
+              phase,
+            });
+          }
+          return true;
+        };
 
         const clearQuietTimer = (): void => {
           if (quietTimer) {
@@ -403,15 +454,18 @@ export function createRunExecutor(deps: RunExecutionDeps) {
             }
             lastProgressState = state;
             lastMessage = message;
-            deps.setActiveLiveProgress(state);
-            deps.scheduleProgressSummaryRefresh();
+            if (!isStaleRun("progress")) {
+              deps.setActiveLiveProgress(state);
+              deps.scheduleProgressSummaryRefresh();
+            }
             progress.report({ message });
           }, PROGRESS_QUIET_AFTER_MS);
         };
 
         const onProgress = (state: LiveProgressState, event?: TestCompletionEvent) => {
           lastProgressState = state;
-          if (!opts?.debug) {
+          const stale = isStaleRun("progress");
+          if (!opts?.debug && !stale) {
             deps.setActiveLiveProgress(state);
             deps.scheduleProgressSummaryRefresh();
           }
@@ -419,7 +473,7 @@ export function createRunExecutor(deps: RunExecutionDeps) {
             return;
           }
           if (event) {
-            if (holdListedZeroNotice) {
+            if (holdListedZeroNotice && !stale) {
               deps.setListedZeroHold(false);
             }
             holdListedZeroNotice = false;
@@ -432,7 +486,7 @@ export function createRunExecutor(deps: RunExecutionDeps) {
             lastMessage = message;
             progress.report({ message });
           }
-          if (event) {
+          if (event && !stale) {
             deps.treeProvider.applyLiveResult(event.testName, event.outcome);
             notePresentation("live.progress");
             armQuietTimer();
@@ -440,6 +494,9 @@ export function createRunExecutor(deps: RunExecutionDeps) {
         };
 
         try {
+          if (stopIfCanceledBeforeStart()) {
+            return;
+          }
           if (!opts?.debug && deps.treeProvider.needsTheoryDiscovery()) {
             progress.report({ message: deps.tr("progress.discovering") });
             try {
@@ -447,14 +504,7 @@ export function createRunExecutor(deps: RunExecutionDeps) {
             } catch {
               // list-tests canceled — handled below via signal.aborted
             }
-            if (controller.signal.aborted) {
-              writeRunTerminal(`\n${formatRunCanceledLine({ forced: false })}\n`);
-              deps.notifyPostRunFeedback({
-                canceled: true,
-                debug: false,
-                outputBuffer: "",
-                exitCode: null,
-              });
+            if (stopIfCanceledBeforeStart()) {
               return;
             }
           }
@@ -500,6 +550,9 @@ export function createRunExecutor(deps: RunExecutionDeps) {
             } catch {
               listed = undefined;
             }
+            if (stopIfCanceledBeforeStart()) {
+              return;
+            }
             const classified = classifyDiscoverTime({ listed, gherkin: totalExpected });
             if (classified.kind === "zero") {
               const listedZeroMessage = deps.tr("progress.listedZero");
@@ -541,6 +594,9 @@ export function createRunExecutor(deps: RunExecutionDeps) {
 
           if (result.canceled) {
             writeRunTerminal(`${formatRunCanceledLine({ forced: !!result.forced })}\n`);
+            if (isStaleRun("results")) {
+              return;
+            }
             if (result.summary) {
               deps.applyRunSummaryToTree(result.summary, runTargets, { canceled: true });
             }

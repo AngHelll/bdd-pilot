@@ -95,9 +95,12 @@ export interface ControllerDeps {
   getBindingGate: () => BindingGateMode;
   onResultsApplied?: (summary: UnifiedSummary, context: ResultsAppliedContext) => void;
   onPostRunFeedback?: (request: PostRunFeedbackRequest) => void;
-  acquireRunLock(): boolean;
-  releaseRunLock(): void;
-  abortActiveRun(): void;
+  /** Claim the busy lock; returned controller is also the process AbortSignal. */
+  acquireRunLock(): AbortController | undefined;
+  /** Release only when this owner still holds the lock. */
+  releaseRunLock(owner: AbortController): void;
+  /** False once a force-unlock (or newer run) replaced this owner. */
+  isRunOwner(owner: AbortController): boolean;
   setRunNotStartedNotice(notice: RunNotStartedNotice): void;
   clearRunNotStartedNotice(): void;
   suspendOutputWatch(): void;
@@ -121,6 +124,8 @@ export interface PendingTestExplorerDebug {
   scenarioItems: vscode.TestItem[];
   itemData: WeakMap<vscode.TestItem, TestExplorerItemData>;
   projectDir: string;
+  /** Lock/process controller claimed for this debug run. */
+  lock: AbortController;
 }
 
 export function createManagedController(deps: ControllerDeps): ManagedController {
@@ -383,7 +388,8 @@ export function createManagedController(deps: ControllerDeps): ManagedController
       executionSettings = { ...requestedSettings, runNoBuild: false };
     }
 
-    if (!deps.acquireRunLock()) {
+    const lock = deps.acquireRunLock();
+    if (!lock) {
       scenarioItems.forEach((i) =>
         run.errored(i, new vscode.TestMessage("Another test run is already in progress.")),
       );
@@ -409,7 +415,8 @@ export function createManagedController(deps: ControllerDeps): ManagedController
       project.discoveryRoot,
       deps.getDomains(),
     );
-    const signal = new AbortController();
+    // Same controller owns the lock and the process — Pilot Cancel reaches the process.
+    const signal = lock;
     if (operationId) {
       trackController(signal, { operationId, role: debug ? "debug" : "run" });
     }
@@ -421,9 +428,25 @@ export function createManagedController(deps: ControllerDeps): ManagedController
           processControllerId: controllerIdOf(signal),
         });
       }
+      // Only this run's controller: after force-unlock, activeRun may be a newer run.
       signal.abort();
-      deps.abortActiveRun();
     });
+    const staleSkipped = new Set<"progress" | "results">();
+    const isStaleRun = (phase: "progress" | "results"): boolean => {
+      if (deps.isRunOwner(lock)) {
+        return false;
+      }
+      if (operationId && !staleSkipped.has(phase)) {
+        staleSkipped.add(phase);
+        trace("run.stale.skipped", {
+          operationId,
+          source: "testExplorer",
+          controllerId: controllerIdOf(lock),
+          phase,
+        });
+      }
+      return true;
+    };
 
     try {
       let fileLockHinted = false;
@@ -458,7 +481,7 @@ export function createManagedController(deps: ControllerDeps): ManagedController
         analyzeOptions: deps.getAnalyzeOptions(),
         onProgress: (state: LiveProgressState, event?: TestCompletionEvent) => {
           lastProgressState = state;
-          if (!event) {
+          if (!event || isStaleRun("progress")) {
             return;
           }
           applyLiveTestRunResult(
@@ -478,6 +501,10 @@ export function createManagedController(deps: ControllerDeps): ManagedController
       });
 
       if (result.canceled) {
+        if (isStaleRun("results")) {
+          run.end();
+          return;
+        }
         applyRunResults({
           run,
           scenarioItems,
@@ -517,7 +544,7 @@ export function createManagedController(deps: ControllerDeps): ManagedController
       }
 
       if (debug && result.debugStarted) {
-        pendingDebugRun = { run, scenarioItems, itemData, projectDir: project.projectDir };
+        pendingDebugRun = { run, scenarioItems, itemData, projectDir: project.projectDir, lock };
         debugRunHeld = true;
         return;
       }
@@ -558,7 +585,7 @@ export function createManagedController(deps: ControllerDeps): ManagedController
       scenarioItems.forEach((i) => run.errored(i, message));
     } finally {
       if (!debugRunHeld) {
-        deps.releaseRunLock();
+        deps.releaseRunLock(lock);
         deps.resumeOutputWatch();
         run.end();
       }
@@ -606,7 +633,9 @@ export function createManagedController(deps: ControllerDeps): ManagedController
     }
 
     pending.run.end();
-    deps.releaseRunLock();
+    if (pending.lock) {
+      deps.releaseRunLock(pending.lock);
+    }
     deps.resumeOutputWatch();
   }
 

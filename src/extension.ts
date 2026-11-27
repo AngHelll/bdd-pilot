@@ -71,6 +71,14 @@ import {
   trace,
   trackController,
 } from "./core/observability/lifecycleTrace";
+import {
+  abortOwnedRun,
+  acquireManagedRunLock,
+  forceReleaseOwnedRun,
+  ownsRun,
+  releaseManagedRunLock,
+  type RunOwnershipState,
+} from "./core/runner/runOwnership";
 
 /** Wired in activate so deactivate can abort enrich / clear busy lock. */
 let deactivateCleanup: (() => void) | undefined;
@@ -94,6 +102,20 @@ export function activate(context: vscode.ExtensionContext): PilotRunApiV1 {
   let activeRun: AbortController | undefined;
   /** Owner token for Test Explorer acquire/release (identity-safe clear). */
   let managedLockOwner: AbortController | undefined;
+  const runOwnership: RunOwnershipState = {
+    get activeRun() {
+      return activeRun;
+    },
+    set activeRun(value) {
+      activeRun = value;
+    },
+    get managedLockOwner() {
+      return managedLockOwner;
+    },
+    set managedLockOwner(value) {
+      managedLockOwner = value;
+    },
+  };
   let backgroundEnrichAbort: AbortController | undefined;
   let activeLiveProgress: LiveProgressState | undefined;
   let runNotStartedNotice: RunNotStartedNotice | undefined;
@@ -291,15 +313,10 @@ export function activate(context: vscode.ExtensionContext): PilotRunApiV1 {
       featureSync.flushDeferredEnrich();
       return;
     }
-    current.abort();
-    if (activeRun === current) {
-      activeRun = undefined;
-      if (managedLockOwner === current) {
-        managedLockOwner = undefined;
-      }
-      clearActiveLiveProgress();
-      refreshUi();
-    }
+    // Aborts the lock controller, which is also the process signal for TE/command runs.
+    forceReleaseOwnedRun(runOwnership);
+    clearActiveLiveProgress();
+    refreshUi();
     abortBackgroundEnrich();
     featureSync.flushDeferredEnrich();
   };
@@ -632,11 +649,12 @@ export function activate(context: vscode.ExtensionContext): PilotRunApiV1 {
             debugActive: runService.isDebugActive(),
           });
         }
-        return false;
+        return undefined;
       }
-      const controller = new AbortController();
-      managedLockOwner = controller;
-      activeRun = controller;
+      const controller = acquireManagedRunLock(runOwnership);
+      if (!controller) {
+        return undefined;
+      }
       if (isTraceEnabled()) {
         const controllerId = trackController(controller, {
           operationId: ambientOperation(),
@@ -650,29 +668,28 @@ export function activate(context: vscode.ExtensionContext): PilotRunApiV1 {
       }
       clearActiveLiveProgress();
       refreshUi();
-      return true;
+      return controller;
     },
-    releaseRunLock: () => {
-      const matched = activeRun === managedLockOwner;
+    releaseRunLock: (owner: AbortController) => {
+      const { matched } = releaseManagedRunLock(runOwnership, owner);
       if (isTraceEnabled()) {
         trace("run.lock.release", {
           source: "testExplorer",
           operationId: ambientOperation(),
           matched,
+          controllerId: controllerIdOf(owner),
           ownerControllerId: activeRun ? controllerIdOf(activeRun) : undefined,
           managedControllerId: managedLockOwner ? controllerIdOf(managedLockOwner) : undefined,
           live: liveProcessSnapshot(),
         });
       }
       if (matched) {
-        activeRun = undefined;
         clearActiveLiveProgress();
         refreshUi();
       }
-      managedLockOwner = undefined;
       featureSync.flushDeferredEnrich();
     },
-    abortActiveRun: () => activeRun?.abort(),
+    isRunOwner: (owner: AbortController) => ownsRun(runOwnership, owner),
   });
 
   featureSync = createFeatureFileSync({
@@ -837,7 +854,9 @@ export function activate(context: vscode.ExtensionContext): PilotRunApiV1 {
         currentMode = mode;
       },
       getActiveRun: () => activeRun,
-      abortActiveRun: () => activeRun?.abort(),
+      abortActiveRun: () => {
+        abortOwnedRun(runOwnership);
+      },
       forceReleaseRunLock,
       abortBackgroundEnrich,
       refreshAll,

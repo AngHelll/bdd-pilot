@@ -6,6 +6,14 @@ Versioning: [Semver](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.77.0] — 2026-11-27
+
+### Fixed
+- **Run cancellation** — Cancel from BDD Pilot aborts the same signal that owns a Test Explorer `dotnet test` process. The lock is released only by the run that holds it. A second Cancel clears that lock so another run can start; the first process still goes through the existing terminate-then-kill watchdog. A cancel during command preflight does not start `dotnet test`. A run that has lost the lock does not write live progress, tree results, or post-run feedback onto the run that replaced it.
+
+### Changed
+- **Public run API** — `PilotRunApiV1` is unchanged. After a force-unlock, a canceled run that finishes later can still become `getLastRun()`, append history, and fire `onDidCompleteRun`. Documented in `docs/EXTENSION_API.md`.
+
 ## [1.76.0] — 2026-11-17
 
 ### Added

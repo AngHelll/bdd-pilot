@@ -68,6 +68,8 @@ Session snapshot after each run: summary, `failedScenarios`, cached `diagnostics
 
 All-green runs return empty `failedScenarios` and `diagnostics` — metadata and summary still present.
 
+**Order after a force-unlock.** When the user cancels twice (*Busy lock force-cleared*), the canceled run can still be settling (up to ~4 s while its process is killed) after a newer run started. That older run is reported when it finishes: it becomes `getLastRun()` (status `canceled`), appends its history entry, and fires `onDidCompleteRun` — even if a newer run finished first. `timestamp` is the completion time, so history order is completion order.
+
 ### Rollup (`PilotOutcomeRollupDto`)
 
 `passed`, `failed`, `skipped`, `withResults`, `pending` (scenarios without outcome yet).
@@ -90,5 +92,6 @@ Jarvis activates Pilot by exact id `anghelll.bdd-pilot`, validates `isPilotRunAp
 4. Enhanced mode: `isReady && getRunHistory().length > 0`
 5. Debounce listeners ≥500ms on `onDidCompleteRun` / `onDidChangeHistory`
 6. Do not assume `scenarios[]` is complete on canceled partial runs
+7. After a force-unlock, a canceled run may complete after a newer run — see *Order after a force-unlock*
 
 Internal implementation notes: `docs-internal/specs/pilot-run-api-v1.md`.
