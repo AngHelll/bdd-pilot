@@ -1,6 +1,13 @@
 import * as fs from "fs";
 import * as path from "path";
 import { currentResultContext, isTraceEnabled, trace } from "../observability/lifecycleTrace";
+import {
+  acceptResultArtifacts,
+  CucumberInterpretation,
+  ResultAcceptance,
+  ResultAcceptanceContext,
+  TrxInterpretation,
+} from "./resultAcceptance";
 import { parseCucumberJson, CucumberSummary } from "./cucumberParser";
 import { TrxSummary, parseTrx } from "./trxParser";
 
@@ -13,6 +20,12 @@ export interface UnifiedSummary {
   results: TrxSummary["results"];
 }
 
+export interface LoadRunResultsContext {
+  /** Defaults to `run`. Omitted context is a run without a clock. */
+  mode?: ResultAcceptanceContext["mode"];
+  startedAt?: number;
+}
+
 const CUCUMBER_CANDIDATES = [
   "CucumberResults.json",
   "cucumber.json",
@@ -22,100 +35,124 @@ const CUCUMBER_CANDIDATES = [
 ];
 
 /**
- * Loads test results from TRX and/or Cucumber JSON. TRX is preferred when both
- * exist; Cucumber fills gaps when TRX is missing.
+ * Reads TRX and Cucumber artifacts, then asks the acceptance policy what may be published.
+ * The first Cucumber file that parses wins, including a report whose total is 0.
+ * A later candidate is not consulted. A total of 0 is not itself a usable summary.
  */
-export function loadRunResults(projectDir: string, trxPath?: string): UnifiedSummary | undefined {
-  let trx: TrxSummary | undefined;
-  let trxState: "absent" | "missing" | "parse-error" | "empty" | "ok" = trxPath ? "missing" : "absent";
-  if (trxPath && fs.existsSync(trxPath)) {
-    try {
-      trx = parseTrx(fs.readFileSync(trxPath, "utf8"));
-      trxState = trx && trx.total > 0 ? "ok" : "empty";
-    } catch {
-      trx = undefined;
-      trxState = "parse-error";
-    }
-  }
-
+export function loadRunResults(
+  projectDir: string,
+  trxPath?: string,
+  context?: LoadRunResultsContext,
+): UnifiedSummary | undefined {
+  const trx = interpretTrx(trxPath);
   const cucumber = findAndParseCucumber(projectDir);
-  let summary: UnifiedSummary | undefined;
-  let selected: "trx" | "cucumber" | "merged" | "none" = "none";
-  if (trx && trx.total > 0) {
-    selected = cucumber ? "merged" : "trx";
-    summary = {
-      source: selected,
-      total: trx.total,
-      passed: trx.passed,
-      failed: trx.failed,
-      skipped: trx.skipped,
-      results: trx.results,
-    };
-  } else if (cucumber && cucumber.summary.total > 0) {
-    selected = "cucumber";
-    summary = {
-      source: "cucumber",
-      total: cucumber.summary.total,
-      passed: cucumber.summary.passed,
-      failed: cucumber.summary.failed,
-      skipped: cucumber.summary.skipped,
-      results: cucumber.summary.results,
-    };
-  }
+  const decision = acceptResultArtifacts({
+    context: {
+      mode: context?.mode ?? "run",
+      startedAt: context?.startedAt,
+    },
+    trx,
+    cucumber: toCucumberInterpretation(cucumber),
+  });
   if (isTraceEnabled()) {
     traceLoadedResults({
+      trx,
       trxPath,
-      trxState,
-      selected,
-      summary,
-      cucumberRel: cucumber?.relativePath,
-      cucumberAbsolute: cucumber?.absolutePath,
+      cucumber,
+      decision,
+      startedAt: context?.startedAt,
     });
   }
-  return summary;
+  return decision.decision === "accept" ? decision.summary : undefined;
+}
+
+function interpretTrx(trxPath?: string): TrxInterpretation {
+  if (!trxPath) {
+    return { state: "absent" };
+  }
+  if (!fs.existsSync(trxPath)) {
+    return { state: "missing" };
+  }
+  const mtimeMs = fileStamp(trxPath);
+  try {
+    const summary = parseTrx(fs.readFileSync(trxPath, "utf8"));
+    if (summary.total > 0) {
+      return { state: "ok", path: trxPath, mtimeMs, summary };
+    }
+    return { state: "empty", path: trxPath, mtimeMs };
+  } catch {
+    return { state: "parse-error", path: trxPath, mtimeMs };
+  }
+}
+
+function toCucumberInterpretation(
+  cucumber: ParsedCucumber | undefined,
+): CucumberInterpretation | undefined {
+  if (!cucumber) {
+    return undefined;
+  }
+  return {
+    relativePath: cucumber.relativePath,
+    mtimeMs: cucumber.mtimeMs,
+    summary: cucumber.summary,
+  };
 }
 
 function traceLoadedResults(info: {
+  trx: TrxInterpretation;
   trxPath?: string;
-  trxState: string;
-  selected: "trx" | "cucumber" | "merged" | "none";
-  summary: UnifiedSummary | undefined;
-  cucumberRel?: string;
-  cucumberAbsolute?: string;
+  cucumber: ParsedCucumber | undefined;
+  decision: ResultAcceptance;
+  startedAt?: number;
 }): void {
-  const context = currentResultContext();
-  const stampPath =
-    info.selected === "cucumber"
-      ? info.cucumberAbsolute
-      : info.trxState === "ok" || info.trxState === "empty"
-        ? info.trxPath
-        : undefined;
-  const mtimeMs = stampPath ? fileStamp(stampPath) : undefined;
+  const ambient = currentResultContext();
+  const startedAt = isFiniteTimestamp(info.startedAt) ? info.startedAt : undefined;
+  const mtimeMs = stampMtime(info.decision, info.trx, info.cucumber);
   const priorToRun =
-    mtimeMs !== undefined && context?.runStartedAt !== undefined
-      ? mtimeMs < context.runStartedAt
-      : undefined;
+    mtimeMs !== undefined && startedAt !== undefined ? mtimeMs < startedAt : undefined;
+  const accepted = info.decision.decision === "accept" ? info.decision : undefined;
   trace("results.loaded", {
-    operationId: context?.operationId,
+    operationId: ambient?.operationId,
     artifact:
-      info.selected === "cucumber"
-        ? info.cucumberRel
+      accepted?.authority === "cucumber"
+        ? info.cucumber?.relativePath
         : info.trxPath
           ? path.basename(info.trxPath)
           : undefined,
-    cucumber: info.cucumberRel,
-    source: info.selected,
-    trxState: info.trxState,
-    fallback: info.selected === "cucumber" ? info.trxState : undefined,
-    total: info.summary?.total ?? 0,
-    passed: info.summary?.passed ?? 0,
-    failed: info.summary?.failed ?? 0,
-    skipped: info.summary?.skipped ?? 0,
-    empty: (info.summary?.total ?? 0) === 0,
+    cucumber: info.cucumber?.relativePath,
+    acceptance: info.decision.decision,
+    acceptanceReason: info.decision.reason,
+    authority: info.decision.authority,
+    source: accepted?.source,
+    trxState: info.trx.state,
+    fallback: accepted?.authority === "cucumber" ? info.trx.state : undefined,
+    total: accepted?.summary.total ?? 0,
+    passed: accepted?.summary.passed ?? 0,
+    failed: accepted?.summary.failed ?? 0,
+    skipped: accepted?.summary.skipped ?? 0,
+    empty: (accepted?.summary.total ?? 0) === 0,
     mtimeMs,
-    runStartedAt: context?.runStartedAt,
+    runStartedAt: startedAt,
     priorToRun,
   });
+}
+
+function stampMtime(
+  decision: ResultAcceptance,
+  trx: TrxInterpretation,
+  cucumber: ParsedCucumber | undefined,
+): number | undefined {
+  if (decision.decision === "accept" && decision.authority === "cucumber") {
+    return cucumber?.mtimeMs;
+  }
+  if (trx.state === "ok" || trx.state === "empty" || trx.state === "parse-error") {
+    return trx.mtimeMs;
+  }
+  return undefined;
+}
+
+function isFiniteTimestamp(value: number | undefined): value is number {
+  return typeof value === "number" && Number.isFinite(value) && value >= 0;
 }
 
 function fileStamp(filePath: string): number | undefined {
@@ -126,21 +163,28 @@ function fileStamp(filePath: string): number | undefined {
   }
 }
 
-function findAndParseCucumber(
-  projectDir: string,
-): { summary: CucumberSummary; relativePath: string; absolutePath: string } | undefined {
+interface ParsedCucumber {
+  summary: CucumberSummary;
+  relativePath: string;
+  absolutePath: string;
+  mtimeMs?: number;
+}
+
+function findAndParseCucumber(projectDir: string): ParsedCucumber | undefined {
   for (const rel of CUCUMBER_CANDIDATES) {
     const absolutePath = path.join(projectDir, rel);
-    if (fs.existsSync(absolutePath)) {
-      try {
-        return {
-          summary: parseCucumberJson(fs.readFileSync(absolutePath, "utf8")),
-          relativePath: rel,
-          absolutePath,
-        };
-      } catch {
-        // try next
-      }
+    if (!fs.existsSync(absolutePath)) {
+      continue;
+    }
+    try {
+      return {
+        summary: parseCucumberJson(fs.readFileSync(absolutePath, "utf8")),
+        relativePath: rel,
+        absolutePath,
+        mtimeMs: fileStamp(absolutePath),
+      };
+    } catch {
+      // The next candidate is only reached when this file does not parse.
     }
   }
   return undefined;

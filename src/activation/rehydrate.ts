@@ -163,7 +163,7 @@ export function createRehydrateHandlers(deps: RehydrateDeps) {
       return;
     }
 
-    const summary = loadRunResults(ctx.projectDir, latest.absolutePath);
+    const summary = loadRunResults(ctx.projectDir, latest.absolutePath, { mode: "restore" });
     if (!summary || summary.total === 0) {
       finish("empty");
       return;

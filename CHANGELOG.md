@@ -6,6 +6,17 @@ Versioning: [Semver](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.78.0] — 2026-11-28
+
+### Fixed
+- **Results you can trust** — A Cucumber report from before the run is not applied to the run that just finished when that run's TRX is missing, empty, or unreadable. A usable TRX still supplies the rows and the counts, including when a Cucumber file disagrees. Counts the live process already produced during a cancel stay; a rejected report does not replace them.
+
+### Changed
+- **Restored results** — Opening the project restores scenario results only from a usable Pilot TRX. An unreadable or empty TRX is not filled in from Cucumber, and that restore does not add a history entry or a success notice.
+- **Public run API** — `PilotRunApiV1` is unchanged. After a force-unlock, a canceled run that finishes later can still become `getLastRun()`, append history, and fire `onDidCompleteRun`.
+
+File modification times are a conservative check. They do not prove who wrote the report.
+
 ## [1.77.0] — 2026-11-27
 
 ### Fixed

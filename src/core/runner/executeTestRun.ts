@@ -148,8 +148,11 @@ export interface ExecuteTestRunInput {
   onOutput?: (chunk: string) => void;
   onStart?: (command: string) => void;
   onProgress?: (state: LiveProgressState, event?: TestCompletionEvent) => void;
-  /** Wall-clock start used by the caller for duration. After env load and TRX file name. */
-  onRunStarted?: () => void;
+  /**
+   * Wall-clock start of this invocation, after the TRX name is chosen and before the process.
+   * The same number is the acceptance clock. Callers must not replace it with a shared field.
+   */
+  onRunStarted?: (startedAt: number) => void;
   /** Argv of the `dotnet test` process, before stdout is captured. */
   onEffectiveCommand?: (dotnetPath: string, args: string[]) => void;
   /** Test seam. Production uses `runDotnetTest`. */
@@ -189,8 +192,8 @@ export async function executeTestRun(input: ExecuteTestRunInput): Promise<Execut
   });
   const loadedEnv = loadStageEnv(input.projectDir, input.stage);
   const trxFileName = createRunTrxFileName();
-  input.onRunStarted?.();
-  const traceStartedAt = isTraceEnabled() ? Date.now() : undefined;
+  const startedAt = Date.now();
+  input.onRunStarted?.(startedAt);
   const progressParser = new LiveProgressParser(input.totalExpected);
   const dotnetReq = buildDotnetTestRequest({
     settings: input.settings,
@@ -230,8 +233,8 @@ export async function executeTestRun(input: ExecuteTestRunInput): Promise<Execut
   );
 
   const summary = withResultContext(
-    { operationId: operationIdFrom(input.signal), runStartedAt: traceStartedAt },
-    () => loadRunResults(input.projectDir, result.trxPath),
+    { operationId: operationIdFrom(input.signal), runStartedAt: startedAt },
+    () => loadRunResults(input.projectDir, result.trxPath, { mode: "run", startedAt }),
   );
   const matchStarted = isTraceEnabled() ? performance.now() : 0;
   const matchedScenarios = summary

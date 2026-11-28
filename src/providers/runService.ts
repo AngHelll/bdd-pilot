@@ -155,6 +155,8 @@ interface PendingDebugSession {
   req: RunRequest;
   filter?: string;
   controller: AbortController;
+  /** Captured before `dotnet test`. Acceptance reads this, not `RunService.runStartedAt`. */
+  startedAt: number;
 }
 
 export class RunService {
@@ -301,8 +303,8 @@ export class RunService {
       onOutput: req.onOutput,
       onStart: req.onStart,
       onProgress: req.onProgress,
-      onRunStarted: () => {
-        this.runStartedAt = Date.now();
+      onRunStarted: (startedAt) => {
+        this.runStartedAt = startedAt;
       },
       onEffectiveCommand: (dotnetPath, args) => {
         this.rememberEffectiveCommand(dotnetPath, args, "run");
@@ -371,7 +373,10 @@ export class RunService {
       return undefined;
     }
 
-    const summary = loadRunResults(pending.req.projectDir, pending.trxPath);
+    const summary = loadRunResults(pending.req.projectDir, pending.trxPath, {
+      mode: "run",
+      startedAt: pending.startedAt,
+    });
     const completionKind = classifyRunCompletion({
       exitCode: summary && summary.total > 0 ? 0 : 1,
       canceled: pending.controller.signal.aborted,
@@ -503,7 +508,8 @@ export class RunService {
 
     const trxFileName = createDebugTrxFileName();
     const trxPath = resolveTrxPath(req.projectDir, "TestResults", trxFileName);
-    this.runStartedAt = Date.now();
+    const startedAt = Date.now();
+    this.runStartedAt = startedAt;
 
     const { dotnetReq } = this.buildDotnetRunRequest(req, filter, trxFileName, {
       ...loadedEnv.vars,
@@ -525,7 +531,7 @@ export class RunService {
         source: "debug",
       });
     }
-    const pending: PendingDebugSession = { trxPath, req, filter, controller };
+    const pending: PendingDebugSession = { trxPath, req, filter, controller, startedAt };
     this.pendingDebug = pending;
     this.debugActive = true;
 

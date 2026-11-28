@@ -90,7 +90,9 @@ class TestEventEmitter<T> {
 
 const vscodeMock = {
   EventEmitter: TestEventEmitter,
-  workspace: { workspaceFolders: undefined },
+  workspace: {
+    workspaceFolders: undefined as { uri: { fsPath: string } }[] | undefined,
+  },
   window: {
     showWarningMessage: async () => undefined,
     showErrorMessage: async () => undefined,
@@ -948,4 +950,86 @@ describe("RunService.runExecution characterization", { concurrency: false }, () 
     assert.strictEqual(stored, text);
     assert.ok(!stored.includes(secret));
   });
+
+  it("records live canceled counts when a prior cucumber is rejected", async () => {
+    const projectDir = createProject();
+    const target = scenarioTarget(projectDir);
+    plantCucumber(
+      projectDir,
+      JSON.stringify([
+        {
+          name: "Lane",
+          elements: [{ type: "scenario", name: "Stale", steps: [{ result: { status: "failed" } }] }],
+        },
+      ]),
+      Date.UTC(2020, 0, 1),
+    );
+    script = {
+      mode: "abort-during",
+      stdout: "[xUnit.net 00:00:01.00] Passed OrdersFeature.PlaceOrder [10 ms]\n",
+    };
+    const runService = service();
+
+    const result = await runService.runExecution(executionRequest(projectDir, [target]));
+    assert.strictEqual(result.summary, undefined);
+    assert.strictEqual(result.historyEntry?.status, "canceled");
+    assert.strictEqual(result.historyEntry?.passed, 1);
+    assert.strictEqual(result.historyEntry?.failed, 0);
+    assert.strictEqual(result.historyEntry?.total, 1);
+    assert.deepStrictEqual(result.historyEntry?.scenarios, []);
+    assert.strictEqual(runService.getLastRunSnapshot()?.summary.passed, 1);
+    assert.strictEqual(runService.getLastRunSnapshot()?.summary.failed, 0);
+  });
+
+  it("passes the debug session clock into acceptance after a later run overwrites the shared field", async () => {
+    const projectDir = createProject();
+    const target = scenarioTarget(projectDir);
+    const previousFolders = vscodeMock.workspace.workspaceFolders;
+    vscodeMock.workspace.workspaceFolders = [{ uri: { fsPath: projectDir } }];
+    const runService = service();
+    try {
+      script = { mode: "abort-before" };
+      const started = await runService.runExecution(
+        executionRequest(projectDir, [target], { debug: true }),
+      );
+      assert.strictEqual(started.debugStarted, true);
+      await waitPastSecondBoundary();
+      plantCucumber(projectDir, passedCucumber("From debug clock"), Date.now());
+      await waitPastSecondBoundary();
+      const other = createProject();
+      script = { mode: "complete", trxXml: passedPlaceOrderTrx() };
+      await runService.runExecution(executionRequest(other, [scenarioTarget(other)]));
+
+      const finished = runService.finishDebugSession();
+      assert.strictEqual(finished?.summary?.source, "cucumber");
+      assert.strictEqual(finished?.summary?.results[0]?.testName, "Lane.From debug clock");
+      assert.strictEqual(finished?.historyEntry?.passed, 1);
+      assert.strictEqual(finished?.historyEntry?.failed, 0);
+    } finally {
+      vscodeMock.workspace.workspaceFolders = previousFolders;
+      runService.finishDebugSession();
+    }
+  });
 });
+
+function waitPastSecondBoundary(): Promise<void> {
+  const wait = 1000 - (Date.now() % 1000) + 30;
+  return new Promise((resolve) => setTimeout(resolve, wait));
+}
+
+function plantCucumber(projectDir: string, body: string, mtimeMs: number): void {
+  const file = path.join(projectDir, "TestResults", "cucumber.json");
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, body, "utf8");
+  const seconds = mtimeMs / 1000;
+  fs.utimesSync(file, seconds, seconds);
+}
+
+function passedCucumber(name: string): string {
+  return JSON.stringify([
+    {
+      name: "Lane",
+      elements: [{ type: "scenario", name, steps: [{ result: { status: "passed" } }] }],
+    },
+  ]);
+}

@@ -60,7 +60,7 @@ Pilot works **alongside** Test Explorer, not instead of it: Test Explorer for un
 
 ### Results you can act on
 
-- **TRX and Cucumber JSON** outcomes decorate the tree and Test Explorer.
+- **TRX and Cucumber JSON** outcomes decorate the tree and Test Explorer. A usable TRX wins when both exist. A Cucumber file from before the run is not shown as this run's result, and startup restore uses a usable TRX only. File times are a check, not proof of who wrote the report.
 - **Dashboard** with run history, a pass/fail/skip chart of the visible runs (each bar shows its count), flaky scenarios (failure rate, average duration, last error; the name opens the feature), and the top diagnosis of the last run. Clear history empties that dashboard history and leaves the tree icons. It follows the VS Code theme; set `bddPilot.dashboard.theme` to `stage` for the Forge One dark palette.
 
   ![BDD Pilot dashboard: run history and flaky scenarios](./media/gallery/03-mapping-or-dashboard.png)

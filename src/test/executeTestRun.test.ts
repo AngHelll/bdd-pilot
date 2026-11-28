@@ -12,6 +12,7 @@ import {
   RunRequest as DotnetRunRequest,
   RunResult,
 } from "../core/runner/dotnetTest";
+import { isTraceEnabled, resetTraceState } from "../core/observability/lifecycleTrace";
 import { executeTestRun, ExecuteTestRunInput, RunDotnetTestFn } from "../core/runner/executeTestRun";
 import { RunTarget } from "../core/runner/filterBuilder";
 
@@ -393,4 +394,77 @@ describe("executeTestRun", () => {
     assert.strictEqual(script.seenSignal, controller.signal);
     assert.strictEqual(script.seenSignal?.aborted, true);
   });
+
+  it("uses the local run clock when trace is off", async () => {
+    resetTraceState();
+    assert.strictEqual(isTraceEnabled(), false);
+    const projectDir = createProject();
+    const target = scenarioTarget(projectDir);
+    const contradictory = JSON.stringify([
+      {
+        name: "Lane",
+        elements: [{ type: "scenario", name: "Stale row", steps: [{ result: { status: "failed" } }] }],
+      },
+    ]);
+
+    const rejected = await executeTestRun(
+      input(projectDir, [target], scriptedRun({ mode: "abort-before" }), {
+        onRunStarted: (startedAt) => {
+          plantCucumber(projectDir, contradictory, startedAt - 60_000);
+        },
+      }),
+    );
+    assert.strictEqual(rejected.summary, undefined);
+
+    const accepted = await executeTestRun(
+      input(projectDir, [target], scriptedRun({ mode: "abort-before" }), {
+        onRunStarted: (startedAt) => {
+          plantCucumber(projectDir, passedDuringRun(), startedAt);
+        },
+      }),
+    );
+    assert.strictEqual(isTraceEnabled(), false);
+    assert.strictEqual(accepted.summary?.source, "cucumber");
+    assert.strictEqual(accepted.summary?.results[0]?.testName, "Lane.During run");
+
+    const merged = await executeTestRun(
+      input(
+        projectDir,
+        [target],
+        scriptedRun({
+          mode: "complete",
+          trxXml: trxDocument(
+            unitResult({ testName: "OrdersFeature.PlaceOrder", outcome: "Passed", duration: "00:00:01.2500000" }),
+          ),
+        }),
+        {
+          onRunStarted: (startedAt) => {
+            plantCucumber(projectDir, contradictory, startedAt - 60_000);
+          },
+        },
+      ),
+    );
+    assert.strictEqual(merged.summary?.source, "merged");
+    assert.strictEqual(merged.summary?.passed, 1);
+    assert.strictEqual(merged.summary?.failed, 0);
+    assert.strictEqual(merged.summary?.results[0]?.testName, "OrdersFeature.PlaceOrder");
+    resetTraceState();
+  });
 });
+
+function plantCucumber(projectDir: string, body: string, mtimeMs: number): void {
+  const file = path.join(projectDir, "TestResults", "cucumber.json");
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, body, "utf8");
+  const seconds = mtimeMs / 1000;
+  fs.utimesSync(file, seconds, seconds);
+}
+
+function passedDuringRun(): string {
+  return JSON.stringify([
+    {
+      name: "Lane",
+      elements: [{ type: "scenario", name: "During run", steps: [{ result: { status: "passed" } }] }],
+    },
+  ]);
+}
