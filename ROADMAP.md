@@ -1,7 +1,7 @@
 # BDD Pilot — Roadmap
 
 > Living document: what shipped, what is in progress, and what comes next.  
-> **Current release: v1.77.0** · **Marketplace: v1.77.0** · **Open VSX: v1.77.0** · **Next: —** · **916 unit tests**  
+> **Current release: v1.78.0** · **Marketplace: v1.78.0** · **Open VSX: v1.78.0** · **Next: —** · **931 unit tests**  
 > **Host (2026-11-14):** VS Code ≥1.145.3 · Node 26.13.1 / 22.23.5 · .NET runtime 8.0.34 + SDK 8.0.428 (plan → .NET 10 LTS)
 
 ---
@@ -22,7 +22,7 @@ Samples ya en `net10.0` donde aplica; runners y máquinas de dogfood deben lleva
 
 | Status | Item |
 |--------|------|
-| ✅ Shipped (GitHub + Marketplace + Open VSX) | v0.1.0 → **v1.77.0** |
+| ✅ Shipped (GitHub + Marketplace + Open VSX) | v0.1.0 → **v1.78.0** |
 | 🔐 Ops | Host OK · **CI Node 22.23.5** aplicado · .NET samples 10.0.x — ver sección Host |
 | 🎯 Next | — |
 | 🎯 Ecosystem | Jarvis cross-ext ✅ |
@@ -229,7 +229,7 @@ Use before clicking **Publish** on Marketplace:
 #### Technical
 - [x] `npm run compile && npm run lint && npm run test:unit` pass in CI
 - [x] Sample BDD project smoke in CI (0.3.0-2)
-- [x] `engines.vscode` matches tested version *(dogfood v1.77.0; `^1.145.3`)*
+- [x] `engines.vscode` matches tested version *(dogfood v1.78.0; `^1.145.3`)*
 
 #### Post-publish
 - [x] Pin Marketplace version to tagged release *(v1.4.0 publish)*
@@ -258,6 +258,17 @@ Use before clicking **Publish** on Marketplace:
 ### Unreleased *(main branch)*
 
 _Nothing queued._
+
+### v1.78.0 — Result acceptance ✅ shipped
+
+| Area | Change |
+|------|--------|
+| **Results** | A Cucumber report from before the run is not applied when that run's TRX is missing, empty, or unreadable. A usable TRX still supplies the rows and counts |
+| **Restore** | Opening the project restores only from a usable Pilot TRX. A rejected restore does not write history or a success notice |
+| **Cancel** | Live counts from a cancel stay when a leftover Cucumber report is rejected |
+| **API** | Sin cambio de firma (`PilotRunApiV1`). Tras force-unlock, el run que termina después puede ser `getLastRun()` |
+| **Tests** | 931 unit tests + cancel escalation integration (macOS) |
+| **Marketplace** | Published v1.78.0 (Marketplace + Open VSX) |
 
 ### v1.77.0 — Execution cancellation ownership ✅ shipped
 
@@ -1378,4 +1389,4 @@ src/
 
 ---
 
-*Last updated: v1.77.0 cancellation ownership published to Marketplace and Open VSX.*
+*Last updated: v1.78.0 result acceptance published to Marketplace and Open VSX.*
