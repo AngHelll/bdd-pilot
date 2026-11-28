@@ -37,6 +37,8 @@ export interface SessionRunSnapshot {
   diagnostics: Diagnostic[];
   evidence: SessionEvidence[];
   trxPath?: string;
+  /** Omitted when this finish did not publish. `partial-live` has no summary source. */
+  publication?: "accepted" | "partial-live";
 }
 
 export function buildSessionRunSnapshot(params: {
@@ -53,6 +55,7 @@ export function buildSessionRunSnapshot(params: {
   failedScenarios: SessionFailedScenario[];
   evidence: SessionEvidence[];
   trxPath?: string;
+  publication?: "accepted" | "partial-live";
   outputBuffer: string;
   analyzeOptions?: AnalyzeDotnetOutputOptions;
 }): SessionRunSnapshot {
@@ -83,6 +86,7 @@ export function buildSessionRunSnapshot(params: {
     diagnostics,
     evidence: params.evidence.map((e) => ({ kind: e.kind, path: e.path })),
     trxPath: params.trxPath,
+    ...(params.publication ? { publication: params.publication } : {}),
   };
 }
 

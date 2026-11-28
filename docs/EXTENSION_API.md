@@ -58,13 +58,15 @@ function isPilotRunApiV1(v: unknown): v is PilotRunApiV1 {
 
 Per-run metadata: `stage`, `mode` (xUnit parallelism), optional `runKind` (`run` | `debug` | `profile` — session launch kind; omitted on legacy entries ≡ `run`), `scopeLabel`, `filter`, counts, `status`, per-scenario outcomes (`featurePath`, `scenarioLine`, `scenarioName`), optional `trxPath` (absolute).
 
+Optional `publication` (`accepted` | `partial-live`) and, only when `publication` is `accepted`, optional `source` (`trx` | `merged` | `cucumber`). Omitted on legacy entries and when the stored fields are incomplete or contradictory. `partial-live` means counts came from output captured before an accepted report; it does not carry `source`. `trxPath` stays the designated results path and may differ from the accepted artifact.
+
 Primary source for flaky/runtime trends across passes and failures.
 
-`runKind` is **additive** (optional on the wire). Do not bump `apiVersion` — consumers may ignore unknown fields.
+`runKind`, `publication`, and `source` are **additive** (optional on the wire) since extension 1.79.0. `apiVersion` stays `1`. Consumers may ignore unknown fields. Older history entries omit `publication` and `source`.
 
 ### Last run (`PilotLastRunDto`)
 
-Session snapshot after each run: summary, `failedScenarios`, cached `diagnostics` (from analyzer, not raw log), `evidence` paths, `exitCode`, `status`.
+Session snapshot after each run: summary, `failedScenarios`, cached `diagnostics` (from analyzer, not raw log), `evidence` paths, `exitCode`, `status`. Optional `publication` (`accepted` | `partial-live`). The accepted artifact's `source` stays on `summary.source` and is omitted for `partial-live`.
 
 All-green runs return empty `failedScenarios` and `diagnostics` — metadata and summary still present.
 

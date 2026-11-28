@@ -167,6 +167,10 @@ h2 { font-size: 0.95em; font-weight: 600; margin: 18px 0 8px; }
 .canceled-row .pass { color: var(--pilot-ok); }
 .canceled-row .fail { color: var(--pilot-danger); }
 .badge { font-size: 0.85em; color: var(--pilot-text-2); }
+details.run-evidence { margin-top: 0.15em; }
+details.run-evidence > summary { cursor: pointer; color: var(--pilot-text-2); }
+details.run-evidence > summary:focus { outline: 1px solid var(--vscode-focusBorder, var(--pilot-text-2)); }
+details.run-evidence .hint { margin: 0.15em 0 0; }
 table { border-collapse: collapse; width: 100%; margin-top: 8px; font-size: 0.92em; }
 th, td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--pilot-border); vertical-align: top; }
 th { color: var(--pilot-text-2); font-weight: 600; }

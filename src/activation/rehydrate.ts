@@ -4,7 +4,8 @@ import { maybeWriteLastFailureArtifactFromRehydrate } from "../core/diagnostics/
 import { tryBuildRehydratedFailureSnapshot } from "../core/diagnostics/failureSnapshotFromArtifacts";
 import { RehydrateNotice } from "../core/results/rehydrateNotice";
 import { RunTarget } from "../core/runner/filterBuilder";
-import { UnifiedSummary } from "../core/results/resultLoader";
+import { acceptedSummary, loadRunResults, UnifiedSummary } from "../core/results/resultLoader";
+import { buildPublication, restoredEvidence } from "../core/results/resultEvidence";
 import { TreeMappingReport } from "../core/results/trxTreeMapping";
 import {
   planHonestyOutput,
@@ -23,7 +24,6 @@ import { RunService } from "../providers/runService";
 import { TestTreeProvider } from "../providers/testTreeProvider";
 import { ProjectContext } from "../providers/testController";
 import { readAiSettings, readOutcomeRehydrateSettings } from "./extensionSettings";
-import { loadRunResults } from "../core/results/resultLoader";
 import { selectEligiblePilotTrx } from "../core/results/pilotTrxDiscovery";
 import { SKIP_REASON_SNAPSHOT_KEY } from "./storageKeys";
 import { isTraceEnabled, trace } from "../core/observability/lifecycleTrace";
@@ -163,14 +163,26 @@ export function createRehydrateHandlers(deps: RehydrateDeps) {
       return;
     }
 
-    const summary = loadRunResults(ctx.projectDir, latest.absolutePath, { mode: "restore" });
+    const acceptance = loadRunResults(ctx.projectDir, latest.absolutePath, { mode: "restore" });
+    const summary = acceptedSummary(acceptance);
     if (!summary || summary.total === 0) {
       finish("empty");
       return;
     }
 
+    const publication = buildPublication({
+      acceptance,
+      canceled: false,
+      liveCompleted: 0,
+    });
+    const token = deps.outcomeStore.beginExclusiveWrite();
     deps.treeProvider.applyResults(summary);
     tryRestoreSkipReasons(latest.absolutePath, rehydrate.maxAgeMs);
+    if (publication?.publication === "accepted" && publication.authority === "trx") {
+      deps.outcomeStore.commitExclusiveEvidence(token, restoredEvidence(publication));
+    } else {
+      deps.outcomeStore.abandonExclusiveWrite(token);
+    }
     deps.refreshManaged();
     deps.setRehydrateNotice({
       trxFileName: latest.fileName,

@@ -4,6 +4,7 @@ export interface DashboardRunCounts {
   passed: number;
   failed: number;
   skipped: number;
+  status?: "completed" | "canceled";
 }
 
 export interface DashboardBarSegment {
@@ -20,6 +21,8 @@ export interface DashboardHistoryBar {
   heightFraction: number;
   /** Bottom to top: pass, then fail, then skip. Zero counts are omitted. */
   segments: DashboardBarSegment[];
+  /** A cancellation keeps its counts in the title and draws one muted mark. */
+  canceled?: boolean;
 }
 
 const CHART_HEIGHT = 56;
@@ -33,10 +36,22 @@ const BAR_WIDTH = 12;
  */
 export function buildDashboardHistoryBars(newestFirst: DashboardRunCounts[]): DashboardHistoryBar[] {
   const chronological = [...newestFirst].reverse();
-  const sums = chronological.map((run) => run.passed + run.failed + run.skipped);
+  const sums = chronological.map((run) =>
+    run.status === "canceled" ? 0 : run.passed + run.failed + run.skipped,
+  );
   const max = sums.reduce((peak, sum) => Math.max(peak, sum), 0);
 
   return chronological.map((run) => {
+    if (run.status === "canceled") {
+      return {
+        passed: run.passed,
+        failed: run.failed,
+        skipped: run.skipped,
+        heightFraction: 0,
+        segments: [],
+        canceled: true,
+      };
+    }
     const sum = run.passed + run.failed + run.skipped;
     const heightFraction = max === 0 || sum === 0 ? 0 : sum / max;
     const segments: DashboardBarSegment[] = [];
@@ -77,8 +92,11 @@ export function renderDashboardHistoryChart(
       const x = index * SLOT + (SLOT - BAR_WIDTH) / 2;
       const count = bar.passed + bar.failed + bar.skipped;
       const title = `<title>${escapeXml(barTitle(bar))}</title>`;
-      const countFill = bar.failed > 0 ? "var(--pilot-danger)" : "var(--pilot-muted)";
+      const countFill = !bar.canceled && bar.failed > 0 ? "var(--pilot-danger)" : "var(--pilot-muted)";
       const countLabel = `<text data-count="${count}" x="${x + BAR_WIDTH / 2}" y="12" text-anchor="middle" fill="${countFill}" font-size="10">${count}</text>`;
+      if (bar.canceled) {
+        return `<g data-bar="${index}">${title}${countLabel}<rect data-kind="canceled" x="${x}" y="${CHART_HEIGHT - 8}" width="${BAR_WIDTH}" height="8" fill="var(--pilot-muted)"></rect></g>`;
+      }
       if (bar.heightFraction === 0) {
         return `<g data-bar="${index}">${title}${countLabel}<rect data-kind="empty" x="${x}" y="${CHART_HEIGHT - 2}" width="${BAR_WIDTH}" height="2" fill="var(--pilot-muted)"></rect></g>`;
       }

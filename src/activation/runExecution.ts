@@ -6,6 +6,11 @@ import {
 } from "../core/bindings/runPreflight";
 import { ParallelismMode, Stage } from "../core/config/types";
 import { PostRunFeedbackRequest } from "../core/feedback/postRunFeedback";
+import {
+  formatNoEvidenceLine,
+  PublicationRecord,
+  storeEvidenceFromPublication,
+} from "../core/results/resultEvidence";
 import { resolveRunKind, RunKind } from "../core/results/runHistory";
 import { RunTarget, buildCombinedFilter, selectionHasIndistinguishableOutlineRow } from "../core/runner/filterBuilder";
 import { formatRunCanceledLine } from "../core/runner/processTree";
@@ -493,6 +498,26 @@ export function createRunExecutor(deps: RunExecutionDeps) {
           }
         };
 
+        let evidenceToken: number | undefined;
+        let evidenceClosed = false;
+        const closeEvidence = (
+          publication: PublicationRecord | undefined,
+          canceled: boolean,
+        ): void => {
+          if (evidenceToken === undefined || evidenceClosed) {
+            return;
+          }
+          evidenceClosed = true;
+          if (!publication || typeof deps.treeProvider.commitOutcomeEvidence !== "function") {
+            deps.treeProvider.abandonOutcomeEvidence?.(evidenceToken);
+            return;
+          }
+          deps.treeProvider.commitOutcomeEvidence(
+            evidenceToken,
+            storeEvidenceFromPublication(publication, canceled ? "canceled" : "completed"),
+          );
+        };
+
         try {
           if (stopIfCanceledBeforeStart()) {
             return;
@@ -514,6 +539,9 @@ export function createRunExecutor(deps: RunExecutionDeps) {
             if (!opts?.rawFilter) {
               const scopeTargets = runTargets.length > 0 ? runTargets : [{ kind: "all" as const }];
               deps.treeProvider.clearResultsForRunScope(scopeTargets);
+            }
+            if (typeof deps.treeProvider.beginOutcomeEvidence === "function") {
+              evidenceToken = deps.treeProvider.beginOutcomeEvidence();
             }
           }
 
@@ -592,14 +620,20 @@ export function createRunExecutor(deps: RunExecutionDeps) {
             onOutput: writeRunStream,
           });
 
+          if (!result.historyEntry && result.acceptance?.decision === "reject") {
+            writeRunTerminal(`${formatNoEvidenceLine(result.acceptance.reason, runLocale)}\n`);
+          }
+
           if (result.canceled) {
             writeRunTerminal(`${formatRunCanceledLine({ forced: !!result.forced })}\n`);
             if (isStaleRun("results")) {
+              closeEvidence(undefined, true);
               return;
             }
             if (result.summary) {
               deps.applyRunSummaryToTree(result.summary, runTargets, { canceled: true });
             }
+            closeEvidence(result.publication, true);
             deps.notifyPostRunFeedback({
               canceled: true,
               debug: false,
@@ -621,6 +655,7 @@ export function createRunExecutor(deps: RunExecutionDeps) {
           if (result.summary) {
             deps.applyRunSummaryToTree(result.summary, runTargets, { rawFilter: !!opts?.rawFilter });
           }
+          closeEvidence(result.publication, false);
           deps.notifyPostRunFeedback({
             canceled: false,
             debug: false,
@@ -639,6 +674,7 @@ export function createRunExecutor(deps: RunExecutionDeps) {
             fallbackMessage: `BDD Pilot: ${String(err)}`,
           });
         } finally {
+          closeEvidence(undefined, false);
           clearQuietTimer();
           releaseRunLock();
         }

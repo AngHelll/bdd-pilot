@@ -4,7 +4,7 @@ import * as os from "os";
 import * as path from "path";
 import { after, describe, it } from "node:test";
 import { acceptResultArtifacts, InterpretedSummary, TrxInterpretation } from "../core/results/resultAcceptance";
-import { loadRunResults } from "../core/results/resultLoader";
+import { acceptedSummary, loadRunResults } from "../core/results/resultLoader";
 import { resetTraceState, startTraceSession } from "../core/observability/lifecycleTrace";
 
 const tempDirs: string[] = [];
@@ -231,30 +231,37 @@ describe("loadRunResults acceptance", () => {
     );
     const trx = write(dir, "TestResults/bdd-pilot-1.trx", passedTrx("Kept by TRX"));
     const withTrx = loadRunResults(dir, trx, { mode: "run", startedAt: 1 });
-    assert.strictEqual(withTrx?.source, "merged");
-    assert.strictEqual(withTrx?.results[0]?.testName, "Kept by TRX");
-    assert.strictEqual(withTrx?.failed, 0);
+    const withSummary = acceptedSummary(withTrx);
+    assert.strictEqual(withTrx.decision, "accept");
+    assert.strictEqual(withSummary, withTrx.decision === "accept" ? withTrx.summary : undefined);
+    assert.strictEqual(withSummary?.source, "merged");
+    assert.strictEqual(withSummary?.results[0]?.testName, "Kept by TRX");
+    assert.strictEqual(withSummary?.failed, 0);
 
     const withoutTrx = loadRunResults(dir, path.join(dir, "TestResults/missing.trx"), {
       mode: "run",
       startedAt: 1,
     });
-    assert.strictEqual(withoutTrx, undefined);
+    assert.strictEqual(withoutTrx.decision, "reject");
+    assert.strictEqual(acceptedSummary(withoutTrx), undefined);
   });
 
   it("rejects an older cucumber on disk and accepts one stamped at the run clock", () => {
     const dir = project();
     const trx = path.join(dir, "TestResults/bdd-pilot-9.trx");
     write(dir, "TestResults/cucumber.json", passedCucumber("Old"), 1_000);
-    assert.strictEqual(
-      loadRunResults(dir, trx, { mode: "run", startedAt: 5_000 }),
-      undefined,
-    );
+    const stale = loadRunResults(dir, trx, { mode: "run", startedAt: 5_000 });
+    assert.strictEqual(stale.decision, "reject");
+    assert.strictEqual(acceptedSummary(stale), undefined);
     write(dir, "TestResults/cucumber.json", passedCucumber("Fresh"), 5_000);
     const accepted = loadRunResults(dir, trx, { mode: "run", startedAt: 5_000 });
-    assert.strictEqual(accepted?.source, "cucumber");
-    assert.strictEqual(accepted?.results[0]?.testName, "Lane.Fresh");
-    assert.strictEqual(loadRunResults(dir, trx, { mode: "run" }), undefined);
+    const acceptedView = acceptedSummary(accepted);
+    assert.strictEqual(accepted.decision, "accept");
+    assert.strictEqual(acceptedView?.source, "cucumber");
+    assert.strictEqual(acceptedView?.results[0]?.testName, "Lane.Fresh");
+    const withoutClock = loadRunResults(dir, trx, { mode: "run" });
+    assert.strictEqual(withoutClock.decision, "reject");
+    assert.strictEqual(acceptedSummary(withoutClock), undefined);
   });
 
   it("does not restore from an empty TRX, an unreadable TRX, or a missing TRX", () => {
@@ -262,16 +269,23 @@ describe("loadRunResults acceptance", () => {
     write(dir, "TestResults/cucumber.json", passedCucumber("Nope"), Date.now() + 60_000);
     const empty = write(dir, "TestResults/empty.trx", "<TestRun><Results></Results></TestRun>");
     const broken = write(dir, "TestResults/broken.trx", "<?xml version=\"1.0\"?><TestRun><Results><UnitTestResult testName=\"A\"");
-    assert.strictEqual(loadRunResults(dir, empty, { mode: "restore" }), undefined);
-    assert.strictEqual(loadRunResults(dir, broken, { mode: "restore" }), undefined);
-    assert.strictEqual(
-      loadRunResults(dir, path.join(dir, "TestResults/absent.trx"), { mode: "restore" }),
-      undefined,
-    );
+    const emptyDecision = loadRunResults(dir, empty, { mode: "restore" });
+    const brokenDecision = loadRunResults(dir, broken, { mode: "restore" });
+    const absentDecision = loadRunResults(dir, path.join(dir, "TestResults/absent.trx"), {
+      mode: "restore",
+    });
+    assert.strictEqual(emptyDecision.decision, "reject");
+    assert.strictEqual(brokenDecision.decision, "reject");
+    assert.strictEqual(absentDecision.decision, "reject");
+    assert.strictEqual(acceptedSummary(emptyDecision), undefined);
+    assert.strictEqual(acceptedSummary(brokenDecision), undefined);
+    assert.strictEqual(acceptedSummary(absentDecision), undefined);
     const usable = write(dir, "TestResults/ok.trx", passedTrx("Historical"));
     const restored = loadRunResults(dir, usable, { mode: "restore" });
-    assert.strictEqual(restored?.source, "merged");
-    assert.strictEqual(restored?.results[0]?.testName, "Historical");
+    const restoredView = acceptedSummary(restored);
+    assert.strictEqual(restored.decision, "accept");
+    assert.strictEqual(restoredView?.source, "merged");
+    assert.strictEqual(restoredView?.results[0]?.testName, "Historical");
   });
 
   it("records the acceptance decision on the trace and still returns a result if the sink throws", () => {
@@ -280,7 +294,8 @@ describe("loadRunResults acceptance", () => {
     startTraceSession((line) => lines.push(line));
     const summary = loadRunResults(dir, path.join(dir, "none.trx"), { mode: "run", startedAt: 10 });
     resetTraceState();
-    assert.strictEqual(summary, undefined);
+    assert.strictEqual(summary.decision, "reject");
+    assert.strictEqual(acceptedSummary(summary), undefined);
     const event = JSON.parse(lines[0] ?? "{}") as { event?: string; acceptance?: string; acceptanceReason?: string };
     assert.strictEqual(event.event, "results.loaded");
     assert.strictEqual(event.acceptance, "reject");
@@ -291,7 +306,8 @@ describe("loadRunResults acceptance", () => {
     });
     const still = loadRunResults(dir, path.join(dir, "none.trx"));
     resetTraceState();
-    assert.strictEqual(still, undefined);
+    assert.strictEqual(still.decision, "reject");
+    assert.strictEqual(acceptedSummary(still), undefined);
   });
 });
 

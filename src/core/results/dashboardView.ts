@@ -24,6 +24,7 @@ import {
   LastKnownSnapshot,
 } from "./dashboardLastKnown";
 import { formatDuration } from "./durationFormat";
+import { cucumberClockPhrase, evidencePhrase, projectResultEvidence } from "./resultEvidence";
 import { buildFlakyDashboardRows, FlakyDashboardRow } from "./flakyDashboard";
 import { RehydrateNotice } from "./rehydrateNotice";
 import { RunHistoryEntry, runKindBadgeKind } from "./runHistory";
@@ -136,11 +137,17 @@ export function buildDashboardRegions(input: DashboardViewInput): DashboardRegio
     bars.length === 0
       ? ""
       : renderDashboardHistoryChart(bars, t(locale, "dashboard.chartLabel", { count: bars.length }), (bar) =>
-          t(locale, "dashboard.chartBar", {
-            passed: bar.passed,
-            failed: bar.failed,
-            skipped: bar.skipped,
-          }),
+          bar.canceled
+            ? t(locale, "evidence.chartCanceled", {
+                passed: bar.passed,
+                failed: bar.failed,
+                skipped: bar.skipped,
+              })
+            : t(locale, "dashboard.chartBar", {
+                passed: bar.passed,
+                failed: bar.failed,
+                skipped: bar.skipped,
+              }),
         );
   const clearDisabled = canClearDashboardHistory(context.running === true) ? "" : " disabled";
   const clearButton =
@@ -355,9 +362,13 @@ function renderLatestMeta(
       )}</p>`
     : "";
 
+  const phrase = latest.evidenceCode ? evidencePhrase(latest.evidenceCode, locale) : undefined;
+  const evidenceLine = phrase ? `<p class="hint">${escapeHtml(phrase)}</p>` : "";
+
   return `<p class="hint latest-provenance">${escapeHtml(provenance)}</p>
 ${whenLine}
-${durationLine}`;
+${durationLine}
+${evidenceLine}`;
 }
 
 function renderFirstStoredFailure(
@@ -403,7 +414,8 @@ function recentRunsTable(runs: RunHistoryEntry[], locale: PilotLocale): string {
         badges.push(`<span class="badge">(${escapeHtml(t(locale, "dashboard.statusCanceled"))})</span>`);
       }
       const badgeHtml = badges.length > 0 ? ` ${badges.join(" ")}` : "";
-      const envCell = `${escapeHtml(entry.stage)}/${escapeHtml(entry.mode)}${badgeHtml}`;
+      const evidenceHtml = renderRunEvidence(entry, locale);
+      const envCell = `${escapeHtml(entry.stage)}/${escapeHtml(entry.mode)}${badgeHtml}${evidenceHtml}`;
       const scope = scopeCell(entry, locale);
       const duration =
         entry.durationMs !== undefined ? formatDuration(entry.durationMs, "auto") : "—";
@@ -411,6 +423,34 @@ function recentRunsTable(runs: RunHistoryEntry[], locale: PilotLocale): string {
     })
     .join("");
   return `<table><thead><tr><th>${escapeHtml(t(locale, "dashboard.colWhen"))}</th><th>${escapeHtml(t(locale, "dashboard.colEnv"))}</th><th>${escapeHtml(t(locale, "dashboard.colScope"))}</th><th>${escapeHtml(t(locale, "dashboard.colPass"))}</th><th>${escapeHtml(t(locale, "dashboard.colFail"))}</th><th>${escapeHtml(t(locale, "dashboard.colSkip"))}</th><th>${escapeHtml(t(locale, "dashboard.colDuration"))}</th></tr></thead><tbody>${rows}</tbody></table>`;
+}
+
+function renderRunEvidence(entry: RunHistoryEntry, locale: PilotLocale): string {
+  const phrase = evidencePhrase(projectResultEvidence(entry), locale);
+  if (!phrase) {
+    return "";
+  }
+  const status = entry.status === "canceled"
+    ? t(locale, "evidence.detailStatusCanceled")
+    : t(locale, "evidence.detailStatusCompleted");
+  const counts = `${entry.passed} / ${entry.failed} / ${entry.skipped}`;
+  const duration = entry.durationMs !== undefined ? formatDuration(entry.durationMs, "auto") : "";
+  const code = projectResultEvidence(entry);
+  const lines = [status, counts];
+  if (duration) {
+    lines.push(duration);
+  }
+  if (code === "partial-live") {
+    lines.push(t(locale, "evidence.detailLive"));
+    lines.push(t(locale, "evidence.partialLiveDetail"));
+  } else if (entry.source === "trx" || entry.source === "merged" || entry.source === "cucumber") {
+    lines.push(entry.source);
+  }
+  if (code === "current-cucumber" || code === "canceled-with-cucumber") {
+    lines.push(cucumberClockPhrase(locale));
+  }
+  const body = lines.map((line) => `<p class="hint">${escapeHtml(line)}</p>`).join("");
+  return `<details class="run-evidence"><summary class="badge">${escapeHtml(phrase)}</summary>${body}</details>`;
 }
 
 function scopeCell(entry: RunHistoryEntry, locale: PilotLocale): string {

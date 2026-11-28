@@ -101,6 +101,7 @@ import {
 import { readTreeDisplaySettings, readTreeGroupBy, readTreePresentation } from "./treeSettings";
 import { DurationDisplayMode, formatDuration } from "../core/results/durationFormat";
 import { UnifiedSummary } from "../core/results/resultLoader";
+import { evidencePhrase, StoreEvidence } from "../core/results/resultEvidence";
 import {
   buildLiveMatchIndex,
   liveOutcomeKey,
@@ -473,9 +474,23 @@ export class TestTreeProvider implements vscode.TreeDataProvider<TreeNode> {
     this.emitTreeData();
   }
 
+  beginOutcomeEvidence(): number {
+    return this.outcomeStore.beginExclusiveWrite();
+  }
+
+  commitOutcomeEvidence(token: number, evidence: StoreEvidence): boolean {
+    return this.outcomeStore.commitExclusiveEvidence(token, evidence);
+  }
+
+  abandonOutcomeEvidence(token: number): void {
+    this.outcomeStore.abandonExclusiveWrite(token);
+  }
+
   /** Applies TRX/Cucumber results, decorating scenarios and outline rows. */
-  applyResults(summary: TrxSummary | UnifiedSummary): void {
+  applyResults(summary: TrxSummary | UnifiedSummary, evidence?: StoreEvidence): void {
+    const opened = this.openEvidenceBatch();
     applyTrxMatchesToStore(this.outcomeStore, this.allDomains, summary);
+    this.closeEvidenceBatch(opened, evidence);
     this.emitTreeData();
   }
 
@@ -487,6 +502,7 @@ export class TestTreeProvider implements vscode.TreeDataProvider<TreeNode> {
     targets: RunTarget[],
     options?: { canceled?: boolean },
   ): TreeMappingReport | undefined {
+    const opened = this.openEvidenceBatch();
     const stats = applyScopedTrxResults(
       this.outcomeStore,
       this.allDomains,
@@ -494,8 +510,27 @@ export class TestTreeProvider implements vscode.TreeDataProvider<TreeNode> {
       targets,
       options,
     );
+    this.closeEvidenceBatch(opened, undefined);
     this.emitTreeData();
     return stats;
+  }
+
+  private openEvidenceBatch(): number | undefined {
+    if (this.outcomeStore.hasOpenExclusiveWrite()) {
+      return undefined;
+    }
+    return this.outcomeStore.beginExclusiveWrite();
+  }
+
+  private closeEvidenceBatch(opened: number | undefined, evidence: StoreEvidence | undefined): void {
+    if (opened === undefined) {
+      return;
+    }
+    if (evidence) {
+      this.outcomeStore.commitExclusiveEvidence(opened, evidence);
+      return;
+    }
+    this.outcomeStore.abandonExclusiveWrite(opened);
   }
 
   needsTheoryDiscovery(): boolean {
@@ -675,6 +710,10 @@ export class TestTreeProvider implements vscode.TreeDataProvider<TreeNode> {
     }
     if (model.lastKnown?.trx) {
       tooltipParts.push(formatTrxDivergenceTooltip(locale));
+    }
+    const evidence = evidencePhrase(model.evidenceCode ?? "unspecified", locale);
+    if (evidence) {
+      tooltipParts.push(evidence);
     }
     if (diagnostic) {
       tooltipParts.push(formatSummaryDiagnosticTooltip(diagnostic, locale));

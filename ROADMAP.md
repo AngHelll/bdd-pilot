@@ -1,7 +1,7 @@
 # BDD Pilot — Roadmap
 
 > Living document: what shipped, what is in progress, and what comes next.  
-> **Current release: v1.78.0** · **Marketplace: v1.78.0** · **Open VSX: v1.78.0** · **Next: —** · **931 unit tests**  
+> **Package: v1.79.0** (release approval pending) · **Marketplace: v1.78.0** · **Open VSX: v1.78.0** · **Next: Execution Identity 002** · **945 unit tests**  
 > **Host (2026-11-14):** VS Code ≥1.145.3 · Node 26.13.1 / 22.23.5 · .NET runtime 8.0.34 + SDK 8.0.428 (plan → .NET 10 LTS)
 
 ---
@@ -23,8 +23,9 @@ Samples ya en `net10.0` donde aplica; runners y máquinas de dogfood deben lleva
 | Status | Item |
 |--------|------|
 | ✅ Shipped (GitHub + Marketplace + Open VSX) | v0.1.0 → **v1.78.0** |
+| 📦 Prepared, not published | **v1.79.0** result evidence — awaiting release approval |
 | 🔐 Ops | Host OK · **CI Node 22.23.5** aplicado · .NET samples 10.0.x — ver sección Host |
-| 🎯 Next | — |
+| 🎯 Next | Execution Identity 002 — not started |
 | 🎯 Ecosystem | Jarvis cross-ext ✅ |
 | 🏁 Goal | **v1.x** — ecosystem APIs (Run ✅ · gate ✅ · Jarvis Capa B ✅) · dotnet flags ✅ · MCP post-v1.0 |
 
@@ -258,6 +259,17 @@ Use before clicking **Publish** on Marketplace:
 ### Unreleased *(main branch)*
 
 _Nothing queued._
+
+### v1.79.0 — Result evidence · release approval pending
+
+| Area | Change |
+|------|--------|
+| **Evidence** | Tooltip, dashboard hero, and an expandable history row name the accepted TRX, accepted Cucumber report, cancellation with an accepted report, live output, or TRX restore. Older history rows stay unlabeled |
+| **Chart** | A canceled run stays visible as a muted mark and keeps its counts |
+| **Clock** | Duration and the evidence window use the clock of that invocation |
+| **API** | `apiVersion` stays 1. Optional `publication` and, when accepted, optional `source` on new history entries. Optional `publication` on the last-run snapshot |
+| **Tests** | 945 unit tests |
+| **Marketplace** | Not published. Marketplace and Open VSX remain v1.78.0 |
 
 ### v1.78.0 — Result acceptance ✅ shipped
 
@@ -1389,4 +1401,4 @@ src/
 
 ---
 
-*Last updated: v1.78.0 result acceptance published to Marketplace and Open VSX.*
+*Last updated: v1.79.0 result evidence prepared for release approval. Marketplace and Open VSX remain v1.78.0.*

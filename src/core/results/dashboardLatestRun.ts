@@ -2,6 +2,7 @@ import { PilotLocale, t } from "../i18n";
 import { formatDashboardScenarioLabel } from "./dashboardExampleLabel";
 import { DashboardTotals } from "./dashboardFormat";
 import type { LastKnownSnapshot } from "./dashboardLastKnown";
+import { EvidenceCode } from "./resultEvidence";
 import { formatDuration } from "./durationFormat";
 import { sanitizeErrorForStore, truncateErrorSnippet } from "./outcomeFeedback";
 import { RunHistoryEntry } from "./runHistory";
@@ -15,6 +16,7 @@ export interface LatestRunPresentation {
   durationLabel?: string;
   historyTimestamp?: number;
   trxDiverges: boolean;
+  evidenceCode?: EvidenceCode;
 }
 
 /**
@@ -36,6 +38,7 @@ export function presentLatestRun(
     durationLabel: durationMs === undefined ? undefined : formatDuration(durationMs, "auto"),
     historyTimestamp: snapshot.historyTimestamp,
     trxDiverges: snapshot.trx !== undefined,
+    evidenceCode: snapshot.evidenceCode,
   };
 }
 

@@ -1,9 +1,19 @@
 import { DomainGroup } from "../core/gherkin/model";
 import { sanitizeErrorForStore } from "../core/results/outcomeFeedback";
 import { SkipReason } from "../core/results/skipReason";
+import { StoreEvidence } from "../core/results/resultEvidence";
 import { collectOutcomeKeysForTargets } from "../core/runner/runScope";
 import { RunTarget } from "../core/runner/filterBuilder";
 import { TestOutcome } from "../core/results/trxParser";
+
+interface EvidenceBinding {
+  token: number;
+  evidence: StoreEvidence;
+  keys: ReadonlySet<string>;
+  passed: number;
+  failed: number;
+  skipped: number;
+}
 
 /** Shared pass/fail decorations for the BDD tree and native Test Explorer. */
 export class OutcomeStore {
@@ -11,9 +21,100 @@ export class OutcomeStore {
   private durations = new Map<string, number>();
   private errors = new Map<string, string>();
   private skipReasons = new Map<string, SkipReason>();
+  private writeSerial = 0;
+  private openToken = 0;
+  private openKeys: Set<string> | undefined;
+  private binding: EvidenceBinding | undefined;
+
+  /**
+   * Opens the write that may later own the evidence note.
+   * A newer open invalidates the previous note and any older token.
+   */
+  beginExclusiveWrite(): number {
+    this.binding = undefined;
+    this.writeSerial += 1;
+    this.openToken = this.writeSerial;
+    this.openKeys = new Set();
+    return this.openToken;
+  }
+
+  hasOpenExclusiveWrite(): boolean {
+    return this.openKeys !== undefined;
+  }
+
+  /**
+   * Binds `evidence` to the keys this token wrote.
+   * Retained keys from another operation refuse the bind, even when the counts match.
+   * A stale token is a no-op and leaves the current note in place.
+   */
+  commitExclusiveEvidence(token: number, evidence: StoreEvidence): boolean {
+    if (this.openKeys === undefined || token !== this.openToken) {
+      return false;
+    }
+    const written = this.openKeys;
+    this.openKeys = undefined;
+    this.openToken = 0;
+    for (const key of this.outcomes.keys()) {
+      if (!written.has(key)) {
+        this.binding = undefined;
+        return false;
+      }
+    }
+    const counts = this.countOutcomes();
+    this.binding = {
+      token,
+      evidence,
+      keys: new Set(this.outcomes.keys()),
+      ...counts,
+    };
+    return true;
+  }
+
+  /** Closes this token without a note. A newer token is left alone. */
+  abandonExclusiveWrite(token: number): void {
+    if (this.openKeys === undefined || token !== this.openToken) {
+      return;
+    }
+    this.openKeys = undefined;
+    this.openToken = 0;
+    this.binding = undefined;
+  }
+
+  /**
+   * The note of the operation that still accounts for every current key.
+   * Equal counts are not enough: the key set and the outcome counts must still match.
+   */
+  evidence(): StoreEvidence | undefined {
+    const binding = this.binding;
+    if (!binding) {
+      return undefined;
+    }
+    if (binding.keys.size !== this.outcomes.size) {
+      return undefined;
+    }
+    for (const key of this.outcomes.keys()) {
+      if (!binding.keys.has(key)) {
+        return undefined;
+      }
+    }
+    const counts = this.countOutcomes();
+    if (
+      counts.passed !== binding.passed ||
+      counts.failed !== binding.failed ||
+      counts.skipped !== binding.skipped
+    ) {
+      return undefined;
+    }
+    return binding.evidence;
+  }
 
   set(key: string, outcome: TestOutcome, durationMs?: number, errorMessage?: string): void {
     this.outcomes.set(key, outcome);
+    if (this.openKeys) {
+      this.openKeys.add(key);
+    } else {
+      this.invalidateEvidence();
+    }
     if (durationMs !== undefined) {
       this.durations.set(key, durationMs);
     }
@@ -42,10 +143,16 @@ export class OutcomeStore {
 
   setSkipReason(key: string, reason: SkipReason): void {
     this.skipReasons.set(key, reason);
+    if (!this.openKeys) {
+      this.invalidateEvidence();
+    }
   }
 
   clearSkipReason(key: string): void {
     this.skipReasons.delete(key);
+    if (!this.openKeys) {
+      this.invalidateEvidence();
+    }
   }
 
   getDuration(key: string): number | undefined {
@@ -65,6 +172,7 @@ export class OutcomeStore {
     this.durations.clear();
     this.errors.clear();
     this.skipReasons.clear();
+    this.dropOpenWrite();
   }
 
   clearForRunScope(targets: RunTarget[], domains: DomainGroup[]): void {
@@ -82,6 +190,34 @@ export class OutcomeStore {
       this.errors.delete(key);
       this.skipReasons.delete(key);
     }
+    this.dropOpenWrite();
+  }
+
+  private invalidateEvidence(): void {
+    this.binding = undefined;
+  }
+
+  private dropOpenWrite(): void {
+    this.openKeys = undefined;
+    this.openToken = 0;
+    this.writeSerial += 1;
+    this.binding = undefined;
+  }
+
+  private countOutcomes(): { passed: number; failed: number; skipped: number } {
+    let passed = 0;
+    let failed = 0;
+    let skipped = 0;
+    for (const outcome of this.outcomes.values()) {
+      if (outcome === "passed") {
+        passed += 1;
+      } else if (outcome === "failed") {
+        failed += 1;
+      } else if (outcome === "skipped") {
+        skipped += 1;
+      }
+    }
+    return { passed, failed, skipped };
   }
 }
 

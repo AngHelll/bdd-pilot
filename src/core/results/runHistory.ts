@@ -35,8 +35,17 @@ export interface RunHistoryEntry {
    * Distinct from `mode` (xUnit parallelism: debug/parallel/ci).
    */
   runKind?: RunKind;
-  /** Absolute path to TRX when generated. */
+  /** Absolute path to the designated TRX, even when another artifact was accepted. */
   trxPath?: string;
+  /** Omitted on legacy entries. `accepted` carries source; `partial-live` does not. */
+  publication?: "accepted" | "partial-live";
+  source?: "trx" | "merged" | "cucumber";
+  acceptanceReason?: "trx-usable" | "cucumber-during-run";
+  authority?: "trx" | "cucumber";
+  /** Locator of the accepted artifact. Not shown in the UI. */
+  authorityPath?: string;
+  /** Wall clock of this invocation. Duration is derived from it. */
+  startedAt?: number;
 }
 
 /** Legacy entries without `runKind` behave as a normal run. */

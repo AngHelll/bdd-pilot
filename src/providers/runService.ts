@@ -21,7 +21,15 @@ import { ParallelismMode, RunnerSettings, Stage } from "../core/config/types";
 import { PilotLocale, t } from "../core/i18n";
 import { DomainGroup } from "../core/gherkin/model";
 import { findRecentEvidence } from "../core/results/evidence";
-import { loadRunResults, UnifiedSummary } from "../core/results/resultLoader";
+import { ResultAcceptance } from "../core/results/resultAcceptance";
+import {
+  buildPublication,
+  durationFromInvocation,
+  evidenceNotBefore,
+  historyPublicationFields,
+  PublicationRecord,
+} from "../core/results/resultEvidence";
+import { acceptedSummary, loadRunResults, UnifiedSummary } from "../core/results/resultLoader";
 import {
   createDebugTrxFileName,
   resolveTrxPath,
@@ -128,6 +136,10 @@ export interface RunServiceResult {
   summary?: UnifiedSummary;
   outputBuffer: string;
   historyEntry?: RunHistoryEntry;
+  /** Loader decision for this finish. Absent when the run never reached the loader. */
+  acceptance?: ResultAcceptance;
+  /** Publication derived from the decision. Absent when nothing is recorded. */
+  publication?: PublicationRecord;
   /** Set when a debug session was launched and results arrive on session end. */
   debugStarted?: boolean;
   /** Abort escalated to SIGKILL / forced settle (Output `(forced).`). */
@@ -136,6 +148,8 @@ export interface RunServiceResult {
 
 export interface DebugSessionResult {
   summary?: UnifiedSummary;
+  acceptance?: ResultAcceptance;
+  publication?: PublicationRecord;
   trxPath: string;
   completionKind: RunCompletionKind;
   historyEntry?: RunHistoryEntry;
@@ -149,6 +163,11 @@ export interface DebugSessionResult {
 export const BDD_PILOT_DEBUG_SESSION_NAME = "BDD Pilot Debug";
 
 const HISTORY_MAX = 50;
+
+interface InvocationFacts {
+  startedAt: number;
+  publication?: PublicationRecord;
+}
 
 interface PendingDebugSession {
   trxPath: string;
@@ -177,6 +196,8 @@ export class RunService {
   private lastRunSnapshot: SessionRunSnapshot | undefined;
   private lastEffectiveCommand: EffectiveDotnetCommandSnapshot | undefined;
   private runStartedAt = 0;
+  /** True after a finish that wrote no history entry. Cleared when a finish does. */
+  private lastFinishUnrecorded = false;
   private pendingDebug: PendingDebugSession | undefined;
   private debugActive = false;
 
@@ -184,6 +205,10 @@ export class RunService {
     if (loadPersisted) {
       this.history = loadPersisted();
     }
+  }
+
+  hasUnrecordedFinish(): boolean {
+    return this.lastFinishUnrecorded;
   }
 
   getHistory(): RunHistoryEntry[] {
@@ -317,6 +342,12 @@ export class RunService {
       trxPath: executed.trxPath,
     };
     const scenarios = sanitizeScenarioRecords(executed.matchedScenarios);
+    const publication = buildPublication({
+      acceptance: executed.acceptance,
+      canceled: executed.canceled,
+      liveCompleted: executed.liveState.completed,
+    });
+    const facts: InvocationFacts = { startedAt: executed.startedAt, publication };
     const historyEntry = executed.canceled
       ? this.recordCanceledHistory(
           req,
@@ -325,8 +356,17 @@ export class RunService {
           executed.liveState,
           executed.absoluteTrxPath,
           scenarios,
+          facts,
         )
-      : this.recordHistory(req, executed.filter, executed.summary, executed.absoluteTrxPath, scenarios);
+      : this.recordHistory(
+          req,
+          executed.filter,
+          executed.summary,
+          executed.absoluteTrxPath,
+          scenarios,
+          facts,
+        );
+    this.lastFinishUnrecorded = !historyEntry;
     if (historyEntry) {
       this.history = trimHistory(this.history, HISTORY_MAX);
       this._onHistory.fire(this.history);
@@ -340,6 +380,7 @@ export class RunService {
         executed.summary,
         executed.outputBuffer,
         historyEntry,
+        facts,
       );
     }
     this.updateSessionRunSnapshot(
@@ -349,6 +390,7 @@ export class RunService {
       executed.summary,
       executed.outputBuffer,
       historyEntry,
+      facts,
       executed.liveState,
     );
     this.notifyRunCompleted();
@@ -358,6 +400,8 @@ export class RunService {
       canceled: executed.canceled,
       trxPath: executed.trxPath,
       summary: executed.summary,
+      acceptance: executed.acceptance,
+      publication,
       outputBuffer: executed.outputBuffer,
       historyEntry,
       forced: executed.forced,
@@ -373,10 +417,17 @@ export class RunService {
       return undefined;
     }
 
-    const summary = loadRunResults(pending.req.projectDir, pending.trxPath, {
+    const acceptance = loadRunResults(pending.req.projectDir, pending.trxPath, {
       mode: "run",
       startedAt: pending.startedAt,
     });
+    const summary = acceptedSummary(acceptance);
+    const publication = buildPublication({
+      acceptance,
+      canceled: pending.controller.signal.aborted,
+      liveCompleted: 0,
+    });
+    const facts: InvocationFacts = { startedAt: pending.startedAt, publication };
     const completionKind = classifyRunCompletion({
       exitCode: summary && summary.total > 0 ? 0 : 1,
       canceled: pending.controller.signal.aborted,
@@ -393,6 +444,7 @@ export class RunService {
         summary,
         absoluteTrxPath,
         this.buildScenarioRecords(pending.req, summary),
+        facts,
       );
       if (historyEntry) {
         this.history = trimHistory(this.history, HISTORY_MAX);
@@ -406,6 +458,7 @@ export class RunService {
         summary,
         "",
         historyEntry,
+        facts,
       );
       this.updateSessionRunSnapshot(
         pending.req,
@@ -414,13 +467,17 @@ export class RunService {
         summary,
         "",
         historyEntry,
+        facts,
       );
     }
+    this.lastFinishUnrecorded = !historyEntry;
 
     this.notifyRunCompleted();
 
     return {
       summary,
+      acceptance,
+      publication,
       trxPath: pending.trxPath,
       completionKind,
       historyEntry,
@@ -631,6 +688,7 @@ export class RunService {
     summary: UnifiedSummary | undefined,
     trxPath: string | undefined,
     scenarios: ScenarioRunRecord[],
+    facts?: InvocationFacts,
   ): RunHistoryEntry | undefined {
     if (!summary) {
       return undefined;
@@ -649,11 +707,12 @@ export class RunService {
       failed: summary.failed,
       skipped: summary.skipped,
       total: summary.total,
-      durationMs: Date.now() - this.runStartedAt,
+      ...optionalDuration(facts?.startedAt),
       scenarios,
       status: "completed",
       runKind: resolveRunKind({ debug: req.debug, runKind: req.runKind }),
       trxPath,
+      ...historyPublicationFields(facts?.publication, facts?.startedAt),
     };
     this.history.push(entry);
     return entry;
@@ -666,6 +725,7 @@ export class RunService {
     liveState: LiveProgressState,
     trxPath: string | undefined,
     scenarioRecords: ScenarioRunRecord[],
+    facts?: InvocationFacts,
   ): RunHistoryEntry | undefined {
     const hasSummary = !!summary && summary.total > 0;
     const hasLive = liveState.completed > 0;
@@ -690,11 +750,12 @@ export class RunService {
       failed,
       skipped,
       total,
-      durationMs: Date.now() - this.runStartedAt,
+      ...optionalDuration(facts?.startedAt),
       scenarios,
       status: "canceled",
       runKind: resolveRunKind({ debug: req.debug, runKind: req.runKind }),
       trxPath,
+      ...historyPublicationFields(facts?.publication, facts?.startedAt),
     };
     this.history.push(entry);
     return entry;
@@ -743,7 +804,7 @@ export class RunService {
   }
 
   buildFailureMessage(projectDir: string, errorMessage?: string): vscode.TestMessage {
-    const evidence = findRecentEvidence(projectDir, this.runStartedAt - 5000);
+    const evidence = findRecentEvidence(projectDir, evidenceNotBefore(this.runStartedAt));
     const parts: string[] = [];
     if (errorMessage) {
       parts.push(sanitize(errorMessage));
@@ -773,6 +834,7 @@ export class RunService {
     summary: UnifiedSummary | undefined,
     outputBuffer: string,
     historyEntry?: RunHistoryEntry,
+    facts?: InvocationFacts,
   ): void {
     if (result.canceled || !summary) {
       return;
@@ -796,7 +858,7 @@ export class RunService {
           errorMessage: s.errorMessage,
         })) ?? [];
 
-    const evidence = findRecentEvidence(req.projectDir, this.runStartedAt - 5000).map((e) => ({
+    const evidence = findRecentEvidence(req.projectDir, evidenceNotBefore(facts?.startedAt)).map((e) => ({
       kind: e.kind,
       path: e.absolutePath,
     }));
@@ -849,6 +911,7 @@ export class RunService {
     summary: UnifiedSummary | undefined,
     outputBuffer: string,
     historyEntry?: RunHistoryEntry,
+    facts?: InvocationFacts,
     liveState?: LiveProgressState,
   ): void {
     if (result.canceled) {
@@ -885,7 +948,7 @@ export class RunService {
           errorMessage: s.errorMessage,
         })) ?? [];
 
-    const evidence = findRecentEvidence(req.projectDir, this.runStartedAt - 5000).map((e) => ({
+    const evidence = findRecentEvidence(req.projectDir, evidenceNotBefore(facts?.startedAt)).map((e) => ({
       kind: e.kind,
       path: e.absolutePath,
     }));
@@ -904,6 +967,7 @@ export class RunService {
       failedScenarios,
       evidence,
       trxPath: toAbsoluteTrxPath(result.trxPath),
+      publication: facts?.publication?.publication,
       outputBuffer,
       analyzeOptions: {
         ...req.analyzeOptions,
@@ -1092,4 +1156,9 @@ function toAbsoluteTrxPath(trxPath: string | undefined): string | undefined {
     return undefined;
   }
   return path.isAbsolute(trxPath) ? trxPath : path.resolve(trxPath);
+}
+
+function optionalDuration(startedAt: number | undefined): { durationMs?: number } {
+  const durationMs = durationFromInvocation(Date.now(), startedAt);
+  return durationMs === undefined ? {} : { durationMs };
 }

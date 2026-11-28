@@ -43,7 +43,7 @@ export function loadRunResults(
   projectDir: string,
   trxPath?: string,
   context?: LoadRunResultsContext,
-): UnifiedSummary | undefined {
+): ResultAcceptance {
   const trx = interpretTrx(trxPath);
   const cucumber = findAndParseCucumber(projectDir);
   const decision = acceptResultArtifacts({
@@ -63,6 +63,11 @@ export function loadRunResults(
       startedAt: context?.startedAt,
     });
   }
+  return decision;
+}
+
+/** The summary carried by an acceptance. Reject has none, so the two cannot disagree. */
+export function acceptedSummary(decision: ResultAcceptance): UnifiedSummary | undefined {
   return decision.decision === "accept" ? decision.summary : undefined;
 }
 

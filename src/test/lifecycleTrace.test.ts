@@ -50,8 +50,9 @@ describe("lifecycle trace disabled", () => {
       throw new Error("channel closed");
     });
     const on = loadRunResults("/workspace/missing", "/workspace/missing/none.trx");
-    assert.strictEqual(off, undefined);
-    assert.strictEqual(on, undefined);
+    assert.strictEqual(off.decision, "reject");
+    assert.strictEqual(on.decision, "reject");
+    assert.strictEqual(off.reason, on.reason);
   });
 });
 

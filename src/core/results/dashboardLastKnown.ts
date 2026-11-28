@@ -2,6 +2,7 @@ import { formatRollupDescriptionLocalized, OutcomeRollup } from "../gherkin/outc
 import { PilotLocale, t } from "../i18n";
 import { reliableRunDurationMs } from "./dashboardLatestRun";
 import { RehydrateNotice } from "./rehydrateNotice";
+import { EvidenceCode } from "./resultEvidence";
 import { RunHistoryEntry, RunHistoryStatus } from "./runHistory";
 
 export type LastKnownProvenance = "fromLiveSession" | "fromHistory" | "fromRehydrate";
@@ -21,6 +22,8 @@ export interface LastKnownSnapshot {
   historyTimestamp?: number;
   /** Present when mapped (store) counts diverge from TRX/history counters. */
   trx?: TrxCountTriple;
+  /** Evidence of these counts. Omitted by older callers; the view treats that as unspecified. */
+  evidenceCode?: EvidenceCode;
 }
 
 export function trxCountsDiverge(mapped: TrxCountTriple, trx: TrxCountTriple): boolean {

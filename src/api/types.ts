@@ -31,6 +31,12 @@ export interface PilotRunHistoryEntryDto {
   status?: PilotRunStatus;
   scenarios: PilotScenarioRunRecordDto[];
   trxPath?: string;
+  /**
+   * How this entry was published. Omitted on legacy entries.
+   * `source` is present only when `publication` is `accepted`.
+   */
+  publication?: "accepted" | "partial-live";
+  source?: "trx" | "merged" | "cucumber";
 }
 
 export interface PilotRunSummaryDto {
@@ -75,6 +81,8 @@ export interface PilotLastRunDto {
   diagnostics: PilotDiagnosticDto[];
   evidence: PilotEvidenceDto[];
   trxPath?: string;
+  /** Omitted when the finish did not publish. Summary `source` stays on `summary`. */
+  publication?: "accepted" | "partial-live";
 }
 
 export interface PilotOutcomeRollupDto {

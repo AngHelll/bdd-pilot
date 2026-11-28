@@ -16,6 +16,7 @@ import {
 } from "./dashboardLastKnown";
 import { RehydrateNotice } from "./rehydrateNotice";
 import { RunHistoryEntry } from "./runHistory";
+import { EvidenceCode, selectVisibleEvidence, StoreEvidence } from "./resultEvidence";
 
 export const PILOT_SUMMARY_DASHBOARD_COMMAND = "bddPilot.showDashboard";
 export const PILOT_SUMMARY_UNMAPPED_COMMAND = "bddPilot.showUnmappedScenarios";
@@ -52,11 +53,16 @@ export interface PilotSummaryViewModel {
   noBuild?: boolean;
   /** MSB3021/3026/3027 seen on the active run. Dies with the run. */
   buildContended?: boolean;
+  /** Evidence of the subject currently on screen. `unspecified` adds no phrase. */
+  evidenceCode?: EvidenceCode;
 }
 
 export interface BuildPilotSummaryOptions {
   storeRollup: OutcomeRollup | undefined;
   storeNonEmpty: boolean;
+  storeEvidence?: StoreEvidence;
+  /** Set when the latest finish wrote no history entry. */
+  unrecordedFinish?: boolean;
   lastHistory: RunHistoryEntry | undefined;
   rehydrateNotice: RehydrateNotice | undefined;
   running: boolean;
@@ -79,13 +85,21 @@ export interface BuildPilotSummaryOptions {
 export { formatTrxDivergenceTooltip, LastKnownSnapshot };
 
 export function buildPilotSummaryViewModel(options: BuildPilotSummaryOptions): PilotSummaryViewModel {
+  const lastKnown = resolveLastKnownSnapshot(
+    options.storeRollup,
+    options.storeNonEmpty,
+    options.lastHistory,
+    options.rehydrateNotice,
+  );
+  const evidenceCode = selectVisibleEvidence({
+    storeNonEmpty: options.storeNonEmpty,
+    storeEvidence: options.storeEvidence,
+    history: options.lastHistory,
+    unrecordedFinish: options.unrecordedFinish,
+  });
   return {
-    lastKnown: resolveLastKnownSnapshot(
-      options.storeRollup,
-      options.storeNonEmpty,
-      options.lastHistory,
-      options.rehydrateNotice,
-    ),
+    lastKnown: lastKnown ? { ...lastKnown, evidenceCode } : undefined,
+    evidenceCode,
     rehydrateNotice: options.rehydrateNotice,
     running: options.running,
     debugging: options.debugging,

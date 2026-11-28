@@ -2,6 +2,7 @@ import * as path from "path";
 import { DomainGroup } from "../core/gherkin/model";
 import { OutcomeRollup } from "../core/gherkin/outcomeRollup";
 import { collectScenarioOutcomeValues } from "../core/gherkin/testExplorerLabels";
+import { publicationFromFields } from "../core/results/resultEvidence";
 import { RunHistoryEntry } from "../core/results/runHistory";
 import { SessionRunSnapshot } from "../core/results/sessionRunSnapshot";
 import { sanitize } from "../security/sanitizer";
@@ -62,6 +63,13 @@ export function mapHistoryEntry(entry: RunHistoryEntry): PilotRunHistoryEntryDto
   if (entry.runKind) {
     dto.runKind = entry.runKind;
   }
+  const published = publicationFromFields(entry);
+  if (published?.publication === "accepted") {
+    dto.publication = "accepted";
+    dto.source = published.source;
+  } else if (published?.publication === "partial-live") {
+    dto.publication = "partial-live";
+  }
   return dto;
 }
 
@@ -70,7 +78,7 @@ export function mapRunHistory(entries: RunHistoryEntry[]): PilotRunHistoryEntryD
 }
 
 export function mapLastRun(snapshot: SessionRunSnapshot): PilotLastRunDto {
-  return {
+  const dto: PilotLastRunDto = {
     timestamp: snapshot.timestamp,
     stage: snapshot.stage,
     mode: snapshot.mode,
@@ -93,6 +101,10 @@ export function mapLastRun(snapshot: SessionRunSnapshot): PilotLastRunDto {
     })),
     trxPath: toAbsolutePath(snapshot.trxPath, snapshot.projectDir),
   };
+  if (snapshot.publication === "accepted" || snapshot.publication === "partial-live") {
+    dto.publication = snapshot.publication;
+  }
+  return dto;
 }
 
 export function mapRollup(

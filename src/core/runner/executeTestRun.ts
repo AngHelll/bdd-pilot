@@ -2,7 +2,8 @@ import * as path from "path";
 import { loadStageEnv } from "../config/envFile";
 import { MODE_PROFILES, ParallelismMode, RunnerSettings, Stage } from "../config/types";
 import { DomainGroup } from "../gherkin/model";
-import { loadRunResults, UnifiedSummary } from "../results/resultLoader";
+import { acceptedSummary, loadRunResults, UnifiedSummary } from "../results/resultLoader";
+import { ResultAcceptance } from "../results/resultAcceptance";
 import { ScenarioRunRecord } from "../results/runHistory";
 import { sanitize } from "../../security/sanitizer";
 import { RunTarget, buildCombinedFilter } from "./filterBuilder";
@@ -168,7 +169,11 @@ export interface ExecuteTestRunResult {
   trxPath: string;
   /** Absolute path stored on history when a results file was named. */
   absoluteTrxPath?: string;
-  /** Loaded summary. `errorMessage` values stay raw. Absent when nothing was readable. */
+  /** Decision returned by the loader. Summary is derived from this value. */
+  acceptance: ResultAcceptance;
+  /** Wall clock captured before the process. Duration and evidence use this number. */
+  startedAt: number;
+  /** Loaded summary. `errorMessage` values stay raw. Absent when the decision rejects. */
   summary?: UnifiedSummary;
   /** Sanitized stdout, stderr, and command line. */
   outputBuffer: string;
@@ -232,10 +237,11 @@ export async function executeTestRun(input: ExecuteTestRunInput): Promise<Execut
     input.signal ?? new AbortController().signal,
   );
 
-  const summary = withResultContext(
+  const acceptance = withResultContext(
     { operationId: operationIdFrom(input.signal), runStartedAt: startedAt },
     () => loadRunResults(input.projectDir, result.trxPath, { mode: "run", startedAt }),
   );
+  const summary = acceptedSummary(acceptance);
   const matchStarted = isTraceEnabled() ? performance.now() : 0;
   const matchedScenarios = summary
     ? matchScenarioRecords(input.targets, summary, input.domains ?? [])
@@ -255,6 +261,8 @@ export async function executeTestRun(input: ExecuteTestRunInput): Promise<Execut
     forced: result.forced,
     trxPath: result.trxPath,
     absoluteTrxPath: toAbsoluteTrxPath(result.trxPath),
+    acceptance,
+    startedAt,
     summary,
     outputBuffer,
     liveState: progressParser.getState(),

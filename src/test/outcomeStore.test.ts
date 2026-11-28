@@ -1,5 +1,6 @@
 import * as assert from "assert";
 import { describe, it } from "node:test";
+import { StoreEvidence } from "../core/results/resultEvidence";
 import { OutcomeStore } from "../providers/outcomeStore";
 import { collectOutcomeKeysForTargets } from "../core/runner/runScope";
 import { DomainGroup } from "../core/gherkin/model";
@@ -81,4 +82,107 @@ describe("OutcomeStore", () => {
     assert.ok(keys instanceof Set);
     assert.strictEqual(keys.size, 2);
   });
+
+  it("replaces the note when a later write has the same counts and different evidence", () => {
+    const store = new OutcomeStore();
+    const first = store.beginExclusiveWrite();
+    store.set("a", "passed");
+    assert.strictEqual(store.commitExclusiveEvidence(first, trxEvidence), true);
+    assert.strictEqual(authorityOf(store.evidence()), "trx");
+
+    const second = store.beginExclusiveWrite();
+    store.set("a", "passed");
+    assert.strictEqual(store.commitExclusiveEvidence(second, cucumberEvidence), true);
+    assert.strictEqual(authorityOf(store.evidence()), "cucumber");
+    assert.strictEqual(store.get("a"), "passed");
+  });
+
+  it("drops the note when the same outcome is written again after the batch closes", () => {
+    const store = new OutcomeStore();
+    const token = store.beginExclusiveWrite();
+    store.set("a", "passed");
+    store.commitExclusiveEvidence(token, trxEvidence);
+    store.set("a", "passed");
+    assert.strictEqual(store.evidence(), undefined);
+    assert.strictEqual(store.get("a"), "passed");
+  });
+
+  it("refuses one report for retained keys from another write", () => {
+    const store = new OutcomeStore();
+    store.set("kept", "passed");
+    const token = store.beginExclusiveWrite();
+    store.set("fresh", "passed");
+    assert.strictEqual(store.commitExclusiveEvidence(token, trxEvidence), false);
+    assert.strictEqual(store.evidence(), undefined);
+    assert.strictEqual(store.get("kept"), "passed");
+    assert.strictEqual(store.get("fresh"), "passed");
+  });
+
+  it("ignores a stale token after a newer write commits", () => {
+    const store = new OutcomeStore();
+    const older = store.beginExclusiveWrite();
+    store.set("a", "passed");
+    const newer = store.beginExclusiveWrite();
+    store.set("a", "passed");
+    assert.strictEqual(store.commitExclusiveEvidence(older, trxEvidence), false);
+    assert.strictEqual(store.commitExclusiveEvidence(newer, cucumberEvidence), true);
+    assert.strictEqual(store.commitExclusiveEvidence(older, trxEvidence), false);
+    assert.strictEqual(authorityOf(store.evidence()), "cucumber");
+  });
+
+  it("clears the note on full clear, scoped clear, and a skip reason outside the batch", () => {
+    const store = new OutcomeStore();
+    const token = store.beginExclusiveWrite();
+    store.set("/x/Sample.feature::2::One", "skipped");
+    store.setSkipReason("/x/Sample.feature::2::One", "not_in_trx");
+    assert.strictEqual(store.commitExclusiveEvidence(token, trxEvidence), true);
+
+    store.setSkipReason("/x/Sample.feature::2::One", "canceled");
+    assert.strictEqual(store.evidence(), undefined);
+
+    const again = store.beginExclusiveWrite();
+    store.set("/x/Sample.feature::2::One", "passed");
+    store.commitExclusiveEvidence(again, trxEvidence);
+    store.clearForRunScope(
+      [{ kind: "scenario", feature: domains[0].features[0], scenario: domains[0].features[0].scenarios[0] }],
+      domains,
+    );
+    assert.strictEqual(store.evidence(), undefined);
+
+    const restored = store.beginExclusiveWrite();
+    store.set("a", "passed");
+    store.commitExclusiveEvidence(restored, trxEvidence);
+    store.clearAll();
+    assert.strictEqual(store.evidence(), undefined);
+    assert.strictEqual(store.isEmpty(), true);
+  });
 });
+
+function authorityOf(evidence: StoreEvidence | undefined): string | undefined {
+  if (!evidence) {
+    return undefined;
+  }
+  return evidence.publication.publication === "accepted" ? evidence.publication.authority : undefined;
+}
+
+const trxEvidence: StoreEvidence = {
+  kind: "run",
+  status: "completed",
+  publication: {
+    publication: "accepted",
+    authority: "trx",
+    source: "trx",
+    reason: "trx-usable",
+  },
+};
+
+const cucumberEvidence: StoreEvidence = {
+  kind: "run",
+  status: "completed",
+  publication: {
+    publication: "accepted",
+    authority: "cucumber",
+    source: "cucumber",
+    reason: "cucumber-during-run",
+  },
+};

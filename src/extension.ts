@@ -15,6 +15,8 @@ import { pickPrimaryDiagnostic } from "./core/diagnostics/primaryDiagnostic";
 import { resolveDashboardPrimaryDiagnostic } from "./core/results/dashboardDiagnostic";
 import { PostRunFeedbackRequest } from "./core/feedback/postRunFeedback";
 import { UnifiedSummary } from "./core/results/resultLoader";
+import { formatNoEvidenceLine, storeEvidenceFromPublication } from "./core/results/resultEvidence";
+import { writeRunTerminal } from "./activation/runTerminal";
 import { ParallelismMode, Stage } from "./core/config/types";
 import { resolveStageEnvFileStatus } from "./core/config/envFile";
 import {
@@ -181,6 +183,8 @@ export function activate(context: vscode.ExtensionContext): PilotRunApiV1 {
     return buildPilotSummaryViewModel({
       storeRollup,
       storeNonEmpty: !outcomeStore.isEmpty(),
+      storeEvidence: outcomeStore.evidence(),
+      unrecordedFinish: runService.hasUnrecordedFinish(),
       lastHistory: runService.getHistory().at(-1),
       rehydrateNotice,
       running,
@@ -731,13 +735,30 @@ export function activate(context: vscode.ExtensionContext): PilotRunApiV1 {
     }
 
     if (debugResult.summary && debugResult.summary.total > 0) {
-      treeProvider.applyResults(debugResult.summary);
+      const publication = debugResult.publication;
+      if (publication?.publication === "accepted") {
+        const token = outcomeStore.beginExclusiveWrite();
+        treeProvider.applyResults(debugResult.summary);
+        managed.finalizePendingDebugRun(debugResult.summary, debugResult.completionKind, "");
+        outcomeStore.commitExclusiveEvidence(
+          token,
+          storeEvidenceFromPublication(publication, "completed"),
+        );
+      } else {
+        treeProvider.applyResults(debugResult.summary);
+        managed.finalizePendingDebugRun(debugResult.summary, debugResult.completionKind, "");
+      }
       managed.refresh();
     } else {
+      if (debugResult.acceptance?.decision === "reject") {
+        writeRunTerminal(
+          `${formatNoEvidenceLine(debugResult.acceptance.reason, localeService.getLocale())}\n`,
+        );
+      }
       void vscode.window.showInformationMessage(tr("toast.debugNoTrx"));
+      managed.finalizePendingDebugRun(debugResult.summary, debugResult.completionKind, "");
     }
 
-    managed.finalizePendingDebugRun(debugResult.summary, debugResult.completionKind, "");
     outputWatch.recheck();
     refreshUi();
     featureSync.flushDeferredEnrich();

@@ -46,6 +46,28 @@ describe("dashboardChart", () => {
     assert.doesNotMatch(svg, /<button/);
   });
 
+  it("draws a canceled run as a muted mark and keeps the counts out of a pass segment", () => {
+    const bars = buildDashboardHistoryBars([
+      { passed: 3, failed: 0, skipped: 0 },
+      { passed: 1, failed: 4, skipped: 2, status: "canceled" },
+    ]);
+    const canceled = bars[0];
+    assert.strictEqual(canceled?.canceled, true);
+    assert.deepStrictEqual(canceled?.segments, []);
+    assert.strictEqual(canceled?.passed, 1);
+    assert.strictEqual(bars[1]?.segments[0]?.kind, "pass");
+    assert.strictEqual(bars[1]?.heightFraction, 1);
+    const svg = renderDashboardHistoryChart(bars, "Last 2 runs", (bar) =>
+      bar.canceled ? `Canceled · ${bar.passed} passed, ${bar.failed} failed, ${bar.skipped} skipped` : "ok",
+    );
+    assert.match(svg, /data-kind="canceled"/);
+    assert.match(svg, /Canceled · 1 passed, 4 failed, 2 skipped/);
+    assert.doesNotMatch(svg, /data-kind="fail"/);
+    const canceledLabel = svg.split("data-kind=\"canceled\"")[0] ?? "";
+    assert.match(canceledLabel, /fill="var\(--pilot-muted\)"/);
+    assert.match(svg, /data-kind="pass"/);
+  });
+
   it("renders nothing when there are no bars", () => {
     assert.strictEqual(renderDashboardHistoryChart([], "Last 0 runs", () => ""), "");
   });

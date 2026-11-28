@@ -6,6 +6,14 @@ Versioning: [Semver](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.79.0] — 2026-11-28
+
+### Added
+- **Result evidence** — The tree tooltip, the dashboard hero, and an expandable history row say whether the counts come from an accepted TRX, an accepted Cucumber report, a cancellation that still has an accepted report, live output captured before a report, or a restore from TRX. A cancellation stays in the chart as a muted mark and keeps its pass, fail, and skip counts. History entries from before this change stay unlabeled. The Cucumber sentence uses the report modification time. It does not say who wrote the file.
+
+### Changed
+- **Public run API** — `apiVersion` stays 1. A new history entry may include optional `publication` (`accepted` | `partial-live`) and, only when that publication is `accepted`, optional `source` (`trx` | `merged` | `cucumber`). `getLastRun()` may include optional `publication`. The accepted artifact's source stays on `summary.source`. Older entries omit the new fields. `trxPath` remains the designated results path.
+
 ## [1.78.0] — 2026-11-28
 
 ### Fixed

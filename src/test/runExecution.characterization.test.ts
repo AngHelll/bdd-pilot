@@ -977,6 +977,11 @@ describe("RunService.runExecution characterization", { concurrency: false }, () 
     assert.strictEqual(result.historyEntry?.failed, 0);
     assert.strictEqual(result.historyEntry?.total, 1);
     assert.deepStrictEqual(result.historyEntry?.scenarios, []);
+    assert.strictEqual(result.historyEntry?.publication, "partial-live");
+    assert.strictEqual(result.historyEntry?.source, undefined);
+    assert.strictEqual(result.publication?.publication, "partial-live");
+    assert.strictEqual(runService.getLastRunSnapshot()?.publication, "partial-live");
+    assert.strictEqual(runService.getLastRunSnapshot()?.summary.source, undefined);
     assert.strictEqual(runService.getLastRunSnapshot()?.summary.passed, 1);
     assert.strictEqual(runService.getLastRunSnapshot()?.summary.failed, 0);
   });
@@ -1005,6 +1010,13 @@ describe("RunService.runExecution characterization", { concurrency: false }, () 
       assert.strictEqual(finished?.summary?.results[0]?.testName, "Lane.From debug clock");
       assert.strictEqual(finished?.historyEntry?.passed, 1);
       assert.strictEqual(finished?.historyEntry?.failed, 0);
+      assert.ok((finished?.historyEntry?.durationMs ?? 0) > 1000);
+      assert.strictEqual(finished?.historyEntry?.publication, "accepted");
+      assert.strictEqual(finished?.historyEntry?.source, "cucumber");
+      assert.strictEqual(finished?.historyEntry?.authority, "cucumber");
+      assert.strictEqual(finished?.historyEntry?.acceptanceReason, "cucumber-during-run");
+      const later = runService.getHistory().at(-2);
+      assert.ok((finished?.historyEntry?.startedAt ?? Number.MAX_SAFE_INTEGER) < (later?.startedAt ?? 0));
     } finally {
       vscodeMock.workspace.workspaceFolders = previousFolders;
       runService.finishDebugSession();

@@ -431,4 +431,84 @@ describe("dashboardView", () => {
     assert.doesNotMatch(built.header, /data-feature-path/);
     assert.doesNotMatch(built.header, /data-scenario-line/);
   });
+
+  it("escapes the history evidence detail and does not paint a canceled run as a pass", () => {
+    const canceled = entry({
+      id: "run-cancel",
+      stage: "qa",
+      status: "canceled",
+      passed: 1,
+      failed: 2,
+      skipped: 3,
+      publication: "accepted",
+      source: "trx",
+      authority: "trx",
+      acceptanceReason: "trx-usable",
+      scopeLabel: `<script>alert("x")</script>`,
+      trxPath: "/secret/bdd-pilot-1.trx",
+      authorityPath: "/secret/report.trx",
+    });
+    const built = regions({ history: [canceled] });
+    assert.match(built.main, /<details class="run-evidence">/);
+    assert.match(built.main, /<summary class="badge">Canceled · Accepted TRX<\/summary>/);
+    assert.match(built.main, /&lt;script&gt;/);
+    assert.doesNotMatch(built.main, /<script>/);
+    assert.doesNotMatch(built.main, /\/secret\//);
+    assert.match(built.header, /data-kind="canceled"/);
+    assert.doesNotMatch(built.header, /data-kind="pass"/);
+    assert.match(built.header, /Canceled · 1 passed, 2 failed, 3 skipped/);
+
+    const legacy = regions({ history: [entry({ id: "old", stage: "qa" })] });
+    assert.doesNotMatch(legacy.main, /run-evidence/);
+    assert.doesNotMatch(legacy.header, /data-kind="canceled"/);
+  });
+
+  it("shows the evidence phrase on the hero and leaves a legacy snapshot unlabeled", () => {
+    const labeled = regions({
+      history: [],
+      context: {
+        lastKnown: {
+          passed: 2,
+          failed: 0,
+          skipped: 1,
+          provenance: "fromLiveSession",
+          evidenceCode: "current-cucumber",
+        },
+      },
+    });
+    assert.match(labeled.header, /Accepted Cucumber/);
+    assert.doesNotMatch(labeled.header, /\/secret\//);
+    const unlabeled = regions({
+      history: [],
+      context: {
+        lastKnown: {
+          passed: 2,
+          failed: 0,
+          skipped: 1,
+          provenance: "fromHistory",
+          evidenceCode: "unspecified",
+        },
+      },
+    });
+    assert.doesNotMatch(unlabeled.header, /Accepted TRX/);
+    assert.doesNotMatch(unlabeled.header, /Accepted Cucumber/);
+
+    const cucumber = regions({
+      history: [
+        entry({
+          id: "run-cucumber",
+          stage: "qa",
+          status: "canceled",
+          publication: "accepted",
+          source: "cucumber",
+          authority: "cucumber",
+          acceptanceReason: "cucumber-during-run",
+          authorityPath: "/secret/cucumber.json",
+        }),
+      ],
+    });
+    assert.match(cucumber.main, /Canceled · Accepted Cucumber/);
+    assert.match(cucumber.main, /Accepted based on the report's modification time\./);
+    assert.doesNotMatch(cucumber.main, /\/secret\//);
+  });
 });

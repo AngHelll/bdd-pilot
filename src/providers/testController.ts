@@ -20,6 +20,11 @@ import {
   TestExplorerDisplaySettings,
 } from "../core/gherkin/testExplorerLabels";
 import { UnifiedSummary } from "../core/results/resultLoader";
+import {
+  formatNoEvidenceLine,
+  PublicationRecord,
+  storeEvidenceFromPublication,
+} from "../core/results/resultEvidence";
 import { PostRunFeedbackRequest } from "../core/feedback/postRunFeedback";
 import { writeRunTerminal } from "../activation/runTerminal";
 import {
@@ -403,13 +408,30 @@ export function createManagedController(deps: ControllerDeps): ManagedController
     deps.noteExecutionEntered();
     scenarioItems.forEach((i) => run.started(i));
 
+    let evidenceToken: number | undefined;
     if (!debug) {
       deps.outcomeStore.clearForRunScope(
         runningAll ? [{ kind: "all" }] : targets,
         deps.getDomains(),
       );
       clearDescriptionsForScope(scenarioItems, itemData, runningAll ? "all" : targets, deps.getDomains());
+      evidenceToken = deps.outcomeStore.beginExclusiveWrite();
     }
+    const commitEvidence = (result: { publication?: PublicationRecord; canceled: boolean }): void => {
+      if (evidenceToken === undefined) {
+        return;
+      }
+      const token = evidenceToken;
+      evidenceToken = undefined;
+      if (!result.publication) {
+        deps.outcomeStore.abandonExclusiveWrite(token);
+        return;
+      }
+      deps.outcomeStore.commitExclusiveEvidence(
+        token,
+        storeEvidenceFromPublication(result.publication, result.canceled ? "canceled" : "completed"),
+      );
+    };
     const totalExpected = estimateTestCount(
       runningAll ? [{ kind: "all" }] : targets,
       project.discoveryRoot,
@@ -500,6 +522,10 @@ export function createManagedController(deps: ControllerDeps): ManagedController
         onOutput: writeStream,
       });
 
+      if (!result.historyEntry && result.acceptance?.decision === "reject") {
+        writeRunTerminal(`${formatNoEvidenceLine(result.acceptance.reason, deps.getLocale())}\n`);
+      }
+
       if (result.canceled) {
         if (isStaleRun("results")) {
           run.end();
@@ -523,6 +549,7 @@ export function createManagedController(deps: ControllerDeps): ManagedController
         if (result.summary) {
           deps.onResultsApplied?.(result.summary, { targets, canceled: true });
         }
+        commitEvidence(result);
         deps.onPostRunFeedback?.({
           canceled: true,
           debug: false,
@@ -572,6 +599,7 @@ export function createManagedController(deps: ControllerDeps): ManagedController
       if (result.summary) {
         deps.onResultsApplied?.(result.summary, { targets, canceled: false });
       }
+      commitEvidence(result);
 
       deps.onPostRunFeedback?.({
         canceled: false,
@@ -584,6 +612,10 @@ export function createManagedController(deps: ControllerDeps): ManagedController
       const message = new vscode.TestMessage(String(err));
       scenarioItems.forEach((i) => run.errored(i, message));
     } finally {
+      if (evidenceToken !== undefined) {
+        deps.outcomeStore.abandonExclusiveWrite(evidenceToken);
+        evidenceToken = undefined;
+      }
       if (!debugRunHeld) {
         deps.releaseRunLock(lock);
         deps.resumeOutputWatch();

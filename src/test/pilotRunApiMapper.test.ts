@@ -157,6 +157,85 @@ describe("pilotRunApiMapper", () => {
     assert.strictEqual(mapHistoryEntry(withoutKind).runKind, undefined);
   });
 
+  it("maps publication only for a coherent pair and omits it on legacy entries", () => {
+    const accepted: RunHistoryEntry = {
+      id: "run-accepted",
+      timestamp: 4,
+      stage: "test",
+      mode: "parallel",
+      passed: 1,
+      failed: 0,
+      skipped: 0,
+      total: 1,
+      scenarios: [],
+      publication: "accepted",
+      source: "cucumber",
+      authority: "cucumber",
+      acceptanceReason: "cucumber-during-run",
+      authorityPath: "TestResults/cucumber.json",
+    };
+    const partial: RunHistoryEntry = {
+      ...accepted,
+      id: "run-partial",
+      publication: "partial-live",
+      source: undefined,
+      authority: undefined,
+      acceptanceReason: undefined,
+    };
+    const contradictory: RunHistoryEntry = {
+      ...accepted,
+      id: "run-bad",
+      source: "merged",
+      authority: "cucumber",
+    };
+    const legacy: RunHistoryEntry = {
+      id: "run-legacy",
+      timestamp: 5,
+      stage: "test",
+      mode: "parallel",
+      passed: 1,
+      failed: 0,
+      skipped: 0,
+      total: 1,
+      scenarios: [],
+    };
+
+    const acceptedDto = mapHistoryEntry(accepted);
+    assert.strictEqual(acceptedDto.publication, "accepted");
+    assert.strictEqual(acceptedDto.source, "cucumber");
+    assert.strictEqual(JSON.stringify(acceptedDto).includes("authorityPath"), false);
+
+    const partialDto = mapHistoryEntry(partial);
+    assert.strictEqual(partialDto.publication, "partial-live");
+    assert.strictEqual(partialDto.source, undefined);
+
+    assert.strictEqual(mapHistoryEntry(contradictory).publication, undefined);
+    assert.strictEqual(mapHistoryEntry(contradictory).source, undefined);
+    assert.strictEqual(mapHistoryEntry(legacy).publication, undefined);
+    assert.strictEqual(mapHistoryEntry(legacy).source, undefined);
+
+    const snapshot = buildSessionRunSnapshot({
+      timestamp: 6,
+      stage: "test",
+      mode: "parallel",
+      scopeLabels: [],
+      projectDir: "/tmp/proj",
+      exitCode: 0,
+      status: "canceled",
+      summary: { passed: 1, failed: 0, skipped: 0, total: 1 },
+      failedScenarios: [],
+      evidence: [],
+      publication: "partial-live",
+      outputBuffer: "",
+    });
+    const last = mapLastRun(snapshot);
+    assert.strictEqual(last.publication, "partial-live");
+    assert.strictEqual(last.summary.source, undefined);
+    const roundTrip = JSON.parse(JSON.stringify(last)) as typeof last;
+    assert.strictEqual(roundTrip.publication, "partial-live");
+    assert.strictEqual(roundTrip.summary.source, undefined);
+  });
+
   it("mapRunHistory returns deep copies", () => {
     const entries: RunHistoryEntry[] = [
       {
