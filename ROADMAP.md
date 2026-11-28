@@ -1,7 +1,7 @@
 # BDD Pilot — Roadmap
 
 > Living document: what shipped, what is in progress, and what comes next.  
-> **Package: v1.79.0** (release approval pending) · **Marketplace: v1.78.0** · **Open VSX: v1.78.0** · **Next: Execution Identity 002** · **945 unit tests**  
+> **Current release: v1.79.0** · **Marketplace: v1.79.0** · **Open VSX: v1.79.0** · **Next: Execution Identity 002** · **945 unit tests**  
 > **Host (2026-11-14):** VS Code ≥1.145.3 · Node 26.13.1 / 22.23.5 · .NET runtime 8.0.34 + SDK 8.0.428 (plan → .NET 10 LTS)
 
 ---
@@ -22,8 +22,7 @@ Samples ya en `net10.0` donde aplica; runners y máquinas de dogfood deben lleva
 
 | Status | Item |
 |--------|------|
-| ✅ Shipped (GitHub + Marketplace + Open VSX) | v0.1.0 → **v1.78.0** |
-| 📦 Prepared, not published | **v1.79.0** result evidence — awaiting release approval |
+| ✅ Shipped (GitHub + Marketplace + Open VSX) | v0.1.0 → **v1.79.0** |
 | 🔐 Ops | Host OK · **CI Node 22.23.5** aplicado · .NET samples 10.0.x — ver sección Host |
 | 🎯 Next | Execution Identity 002 — not started |
 | 🎯 Ecosystem | Jarvis cross-ext ✅ |
@@ -230,7 +229,7 @@ Use before clicking **Publish** on Marketplace:
 #### Technical
 - [x] `npm run compile && npm run lint && npm run test:unit` pass in CI
 - [x] Sample BDD project smoke in CI (0.3.0-2)
-- [x] `engines.vscode` matches tested version *(dogfood v1.78.0; `^1.145.3`)*
+- [x] `engines.vscode` matches tested version *(dogfood v1.79.0; `^1.145.3`)*
 
 #### Post-publish
 - [x] Pin Marketplace version to tagged release *(v1.4.0 publish)*
@@ -260,7 +259,7 @@ Use before clicking **Publish** on Marketplace:
 
 _Nothing queued._
 
-### v1.79.0 — Result evidence · release approval pending
+### v1.79.0 — Result evidence ✅ shipped
 
 | Area | Change |
 |------|--------|
@@ -269,7 +268,7 @@ _Nothing queued._
 | **Clock** | Duration and the evidence window use the clock of that invocation |
 | **API** | `apiVersion` stays 1. Optional `publication` and, when accepted, optional `source` on new history entries. Optional `publication` on the last-run snapshot |
 | **Tests** | 945 unit tests |
-| **Marketplace** | Not published. Marketplace and Open VSX remain v1.78.0 |
+| **Marketplace** | Published v1.79.0 (Marketplace + Open VSX) |
 
 ### v1.78.0 — Result acceptance ✅ shipped
 
@@ -1401,4 +1400,4 @@ src/
 
 ---
 
-*Last updated: v1.79.0 result evidence prepared for release approval. Marketplace and Open VSX remain v1.78.0.*
+*Last updated: v1.79.0 result evidence published to Marketplace and Open VSX.*
