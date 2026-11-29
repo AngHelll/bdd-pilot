@@ -19,6 +19,7 @@ import {
 import { resolveRunKind, ExecutionOrigin, RunKind } from "../core/results/runHistory";
 import { identityForExecutedTarget } from "./projectIdentity";
 import { RunTarget, selectionHasIndistinguishableOutlineRow } from "../core/runner/filterBuilder";
+import { collectOutcomeKeysForTargets } from "../core/runner/runScope";
 import { formatRunCanceledLine } from "../core/runner/processTree";
 import {
   detectBuildFileLock,
@@ -462,6 +463,13 @@ export function createRunExecutor(deps: RunExecutionDeps) {
           }, PROGRESS_QUIET_AFTER_MS);
         };
 
+        const liveScope = opts?.rawFilter
+          ? ("unknown" as const)
+          : collectOutcomeKeysForTargets(
+              runTargets.length > 0 ? runTargets : [{ kind: "all" }],
+              deps.treeProvider.getDomains(),
+            );
+
         const onProgress = (state: LiveProgressState, event?: TestCompletionEvent) => {
           lastProgressState = state;
           const stale = isStaleRun("progress");
@@ -478,7 +486,7 @@ export function createRunExecutor(deps: RunExecutionDeps) {
             progress.report({ message });
           }
           if (event && !stale) {
-            deps.treeProvider.applyLiveResult(event.testName, event.outcome);
+            deps.treeProvider.applyLiveResult(event.testName, event.outcome, liveScope);
             notePresentation("live.progress");
             armQuietTimer();
           }

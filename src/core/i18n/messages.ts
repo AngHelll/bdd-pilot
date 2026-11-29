@@ -331,6 +331,8 @@ const EN = {
     "This feature is not in the discovered tree. Save the file, refresh BDD Pilot, and select the test project. The run will not start.",
   "toast.outlineRowIdentical":
     "Two rows in this scenario have the same values. The run includes every identical row, not the whole scenario.",
+  "toast.selectionApproximate":
+    "This selection may include additional tests or omit requested tests.",
   "toast.discoverListedZero":
     "The filter listed 0 tests (Gherkin scope is non-empty). The run will continue.",
   "toast.noProjectsFound":
@@ -936,6 +938,8 @@ const ES: Record<keyof typeof EN, string> = {
     "Este feature no está en el árbol descubierto. Guarda el archivo, actualiza BDD Pilot y selecciona el proyecto de tests. La ejecución no se iniciará.",
   "toast.outlineRowIdentical":
     "Dos filas de este escenario tienen los mismos valores. La ejecución incluye cada fila idéntica, no el escenario completo.",
+  "toast.selectionApproximate":
+    "Esta selección puede incluir tests adicionales u omitir tests solicitados.",
   "toast.discoverListedZero":
     "El filtro no listó tests (el alcance Gherkin no está vacío). La ejecución continúa.",
   "toast.noProjectsFound":

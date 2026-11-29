@@ -22,6 +22,11 @@ export interface RunRequest {
   testTarget?: string;
   /** Value for --filter, or undefined to run everything. */
   filter?: string;
+  /**
+   * MTP arguments already resolved for this invocation.
+   * When present, they are appended as-is and `filter` is not translated.
+   */
+  mtpFilterArgs?: string[];
   stage: Stage;
   mode: ModeProfile;
   /** Directory (relative to projectDir or absolute) for TRX results. */
@@ -188,7 +193,11 @@ function buildMtpArgs(req: RunRequest): string[] {
     "--output",
     "Detailed",
   );
-  appendMtpFilterArgs(args, req.filter);
+  if (req.mtpFilterArgs && req.mtpFilterArgs.length > 0) {
+    args.push(...req.mtpFilterArgs);
+  } else {
+    appendMtpFilterArgs(args, req.filter);
+  }
   return args;
 }
 

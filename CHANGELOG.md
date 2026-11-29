@@ -6,6 +6,13 @@ Versioning: [Semver](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.83.0] — 2026-11-29
+
+### Changed
+- **Selection** — Running a feature or scenario can send a narrower filter when the project file supports it. On VSTest, a feature title that is unique in the discovered model is sent as `FeatureTitle`. Two features with the same title use a namespace-qualified class filter when the project has one unconditional `RootNamespace` and the title fits the measured Reqnroll class rule. A single Microsoft Testing Platform feature in that same case uses `--filter-class` without wildcards. Other selections keep the previous filter. A specific filter is the strategy sent before the process. It does not show that the runner executed only those tests. An approximate selection shows one message before the process: it may include additional tests or omit requested tests.
+- **Results** — A result row whose name matches more than one scenario is no longer shown as a pass or a failure on those scenarios. The row remains in the summary, the history, and the debug pack. Those scenarios stay undecorated. They are not reported as missing from the results.
+- **Compatibility** — The narrower filters were measured for Reqnroll 3 on VSTest, and for one Microsoft Testing Platform class filter without wildcards. SpecFlow, NUnit, MSTest, and other generators are outside that measurement. A `PackageReference` whose name starts with Reqnroll is a hint, not proof of the generator that produced the assembly.
+
 ## [1.82.0] — 2026-11-29
 
 ### Changed

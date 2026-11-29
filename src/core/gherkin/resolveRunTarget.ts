@@ -65,7 +65,20 @@ export function resolveExecutableTargets(
       if (!feature) {
         return { status: "unresolved" };
       }
-      resolved.push({ kind: "feature", feature });
+      const byPath = domains.some((domain) =>
+        domain.features.some(
+          (item) => path.normalize(item.filePath) === path.normalize(target.feature.filePath),
+        ),
+      );
+      const sameName = domains.reduce(
+        (count, domain) => count + domain.features.filter((item) => item.name === feature.name).length,
+        0,
+      );
+      resolved.push({
+        kind: "feature",
+        feature,
+        ...( !byPath && sameName > 1 ? { ambiguousSource: true } : {}),
+      });
       continue;
     }
     if (target.kind === "scenario") {
@@ -73,10 +86,20 @@ export function resolveExecutableTargets(
       if (!match) {
         return { status: "unresolved" };
       }
+      const byPath = domains.some((domain) =>
+        domain.features.some(
+          (item) => path.normalize(item.filePath) === path.normalize(target.feature.filePath),
+        ),
+      );
+      const sameName = domains.reduce(
+        (count, domain) => count + domain.features.filter((item) => item.name === match.feature.name).length,
+        0,
+      );
       resolved.push({
         kind: "scenario",
         feature: match.feature,
         scenario: match.scenario,
+        ...( !byPath && sameName > 1 ? { ambiguousSource: true } : {}),
       });
       continue;
     }

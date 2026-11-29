@@ -510,7 +510,7 @@ describe("trxTreeMapping", () => {
     assert.deepStrictEqual(stats!.ambiguousLeaves, []);
   });
 
-  it("counts shared TRX when one row is chosen by two Gherkin leaves", () => {
+  it("counts a shared TRX row without publishing either leaf", () => {
     const store = new OutcomeStore();
     const summary: UnifiedSummary = {
       source: "trx",
@@ -522,8 +522,10 @@ describe("trxTreeMapping", () => {
     };
     const stats = applyScopedTrxResults(store, domains, summary, [{ kind: "feature", feature }]);
     assert.ok(stats);
-    assert.strictEqual(store.get(scenarioKey(feature, feature.scenarios[0])), "passed");
-    assert.strictEqual(store.get(scenarioKey(feature, feature.scenarios[1])), "passed");
+    assert.strictEqual(store.get(scenarioKey(feature, feature.scenarios[0])), undefined);
+    assert.strictEqual(store.get(scenarioKey(feature, feature.scenarios[1])), undefined);
+    assert.strictEqual(store.getSkipReason(scenarioKey(feature, feature.scenarios[0])), undefined);
+    assert.strictEqual(store.getSkipReason(scenarioKey(feature, feature.scenarios[1])), undefined);
     assert.strictEqual(stats!.sharedChosenCount, 1);
     assert.deepStrictEqual(stats!.unusedTrx, []);
   });

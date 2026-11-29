@@ -7,13 +7,13 @@
 [![Open VSX](https://img.shields.io/open-vsx/v/anghelll/bdd-pilot?label=Open%20VSX)](https://open-vsx.org/extension/anghelll/bdd-pilot)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](./LICENSE)
 
-The official Reqnroll extension targets Visual Studio. On VS Code and Cursor you're left hand-writing `dotnet test --filter` strings and scrolling raw console output to find which scenario failed. BDD Pilot gives you a Gherkin-shaped test tree, runs exactly what you click, and maps every result back to its scenario.
+The official Reqnroll extension targets Visual Studio. On VS Code and Cursor you're left hand-writing `dotnet test --filter` strings and scrolling raw console output to find which scenario failed. BDD Pilot gives you a Gherkin-shaped test tree, runs the selection you click, and maps results back to scenarios.
 
 ![BDD Pilot tree: scenarios grouped by domain, last-run summary and outcomes](./media/gallery/01-tree-cockpit.png)
 
 ## Why Pilot
 
-- **Run by domain, feature, scenario, `@tag`, or a single Scenario Outline row.** Pilot builds the filter for you.
+- **Run by domain, feature, scenario, `@tag`, or a single Scenario Outline row.** Pilot builds the filter before the test process. A specific filter is the strategy sent to the runner. It is not a check that the runner executed only those tests. An approximate selection may include additional tests or omit requested ones, and Pilot says so once before the process starts.
 - **See results on the scenario, not the test method.** Pass, fail, and duration show on the row. The error snippet stays on hover.
 - **Know why it failed.** Missing SDK, private NuGet feed, broken Playwright drivers, and pending steps are diagnosed in plain words.
 - **Switch environments safely.** Pick `STAGE` (`dev` / `test` / `stg` / `prod`) from the status bar; `stg` and `prod` ask for confirmation, and `prod` stays blocked until you opt in.

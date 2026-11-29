@@ -44,6 +44,12 @@ import {
   resolveTrxPath,
 } from "../core/runner/trxArgs";
 import { RunTarget, buildFilter } from "../core/runner/filterBuilder";
+import { readProjectSelectionFacts } from "../core/runner/selectionFacts";
+import {
+  resolveInvocationSelection,
+  SelectionStrategy,
+  shouldWarnApproximateSelection,
+} from "../core/runner/selectionResolver";
 import { formatPreRunDrySummary } from "../core/runner/preRunDrySummary";
 import { LiveProgressState, TestCompletionEvent } from "../core/runner/liveProgress";
 import { buildArgs, RunRequest as DotnetRunRequest, runDotnetTest } from "../core/runner/dotnetTest";
@@ -57,7 +63,6 @@ import {
   buildDotnetTestRequest,
   executeTestRun,
   matchScenarioRecords,
-  resolveExecutionFilter,
 } from "../core/runner/executeTestRun";
 import {
   EffectiveDotnetCommandSnapshot,
@@ -331,12 +336,15 @@ export class RunService {
   }
 
   async runExecution(req: RunRequest): Promise<RunServiceResult> {
+    const selection = this.selectionFor(req);
+    this.warnIfApproximate(selection, req.locale);
     if (req.debug) {
-      return this.runDebug(req, this.resolveDotnetFilter(req));
+      return this.runDebug(req, selection);
     }
 
     const executionId = createExecutionId();
     const executed = await executeTestRun({
+      selection,
       targets: req.targets,
       rawFilter: req.rawFilter,
       stage: req.stage,
@@ -534,6 +542,7 @@ export class RunService {
     filter: string | undefined,
     trxFileName: string,
     extraEnv?: Record<string, string>,
+    selection?: SelectionStrategy,
   ): { dotnetReq: DotnetRunRequest; preCommandMessages: string[] } {
     const workspaceRoot = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
     const effective = resolveEffectiveRunFlags({
@@ -570,6 +579,7 @@ export class RunService {
         projectDir: req.projectDir,
         testTarget: req.testTarget,
         filter,
+        mtpFilterArgs: selection?.mtp.mode === "resolved" ? selection.mtp.args : undefined,
         trxFileName,
         extraEnv,
         workspaceRoot,
@@ -578,7 +588,8 @@ export class RunService {
     };
   }
 
-  private async runDebug(req: RunRequest, filter?: string): Promise<RunServiceResult> {
+  private async runDebug(req: RunRequest, selection: SelectionStrategy): Promise<RunServiceResult> {
+    const filter = selection.vstestFilter;
     if (this.debugActive) {
       if (isTraceEnabled()) {
         trace("debug.rejected", { reason: "debug-active", operationId: operationIdFrom(req.signal) });
@@ -612,10 +623,16 @@ export class RunService {
     timing.processStatus = "not-applicable";
     this.runStartedAt = startedAt;
 
-    const { dotnetReq } = this.buildDotnetRunRequest(req, filter, trxFileName, {
-      ...loadedEnv.vars,
-      ...DEBUG_HOST_ENV,
-    });
+    const { dotnetReq } = this.buildDotnetRunRequest(
+      req,
+      filter,
+      trxFileName,
+      {
+        ...loadedEnv.vars,
+        ...DEBUG_HOST_ENV,
+      },
+      selection,
+    );
     const argsOptions = { includeXUnitRunSettings: false };
     this.rememberEffectiveCommand(req.settings.dotnetPath, buildArgs(dotnetReq, argsOptions), "debug");
 
@@ -1090,12 +1107,27 @@ export class RunService {
     return choice === primaryAction ? "proceed" : "declined";
   }
 
-  private resolveDotnetFilter(req: RunRequest): string | undefined {
-    return resolveExecutionFilter({
+  private selectionFor(req: RunRequest): SelectionStrategy {
+    return resolveInvocationSelection({
       rawFilter: req.rawFilter,
       targets: req.targets,
-      filterMapping: req.settings.filterMapping,
+      domains: req.domains ?? [],
+      mapping: req.settings.filterMapping,
+      runner: readTestRunner(req.projectDir, process.env),
+      facts: readProjectSelectionFacts(req.testTarget, req.projectDir),
+      projectDir: req.projectDir,
     });
+  }
+
+  private warnIfApproximate(strategy: SelectionStrategy, locale: PilotLocale): void {
+    if (!shouldWarnApproximateSelection(strategy)) {
+      return;
+    }
+    void vscode.window.showInformationMessage(t(locale, "toast.selectionApproximate"));
+  }
+
+  private resolveDotnetFilter(req: RunRequest): string | undefined {
+    return this.selectionFor(req).vstestFilter;
   }
 
   private formatReqDrySummary(req: RunRequest, filter: string | undefined): string | undefined {

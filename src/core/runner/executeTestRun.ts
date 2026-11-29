@@ -28,6 +28,8 @@ import {
 import { resolveRunSettingsPath } from "./runSettingsPath";
 import { resolveEffectiveRunFlags } from "./stageRunFlags";
 import { readTestRunner } from "./testRunner";
+import { readProjectSelectionFacts } from "./selectionFacts";
+import { resolveInvocationSelection, SelectionStrategy } from "./selectionResolver";
 import { createRunTrxFileName } from "./trxArgs";
 
 export type RunDotnetTestFn = (
@@ -59,6 +61,7 @@ export interface DotnetTestRequestInput {
   projectDir: string;
   testTarget?: string;
   filter?: string;
+  mtpFilterArgs?: string[];
   trxFileName: string;
   extraEnv?: Record<string, string>;
   /** First workspace folder, when the caller has one. Never read from VS Code here. */
@@ -80,6 +83,7 @@ export function buildDotnetTestRequest(input: DotnetTestRequestInput): DotnetRun
     projectDir: input.projectDir,
     testTarget: input.testTarget,
     filter: input.filter,
+    mtpFilterArgs: input.mtpFilterArgs,
     stage: input.stage,
     mode: MODE_PROFILES[input.mode],
     resultsDir: "TestResults",
@@ -165,6 +169,11 @@ export interface ExecuteTestRunInput {
   onRunStarted?: (startedAt: number) => void;
   /** Argv of the `dotnet test` process, before stdout is captured. */
   onEffectiveCommand?: (dotnetPath: string, args: string[]) => void;
+  /**
+   * Strategy already chosen for this invocation. When omitted, this function
+   * resolves one from the same inputs and does not resolve again later.
+   */
+  selection?: SelectionStrategy;
   /** Test seam. Production uses `runDotnetTest`. */
   runDotnetTest?: RunDotnetTestFn;
   /** Invocation bag. Created here when the caller did not pass one. */
@@ -203,11 +212,18 @@ export interface ExecuteTestRunResult {
  * The caller has already applied preflight. This function does not persist or present anything.
  */
 export async function executeTestRun(input: ExecuteTestRunInput): Promise<ExecuteTestRunResult> {
-  const filter = resolveExecutionFilter({
-    rawFilter: input.rawFilter,
-    targets: input.targets,
-    filterMapping: input.settings.filterMapping,
-  });
+  const selection =
+    input.selection ??
+    resolveInvocationSelection({
+      rawFilter: input.rawFilter,
+      targets: input.targets,
+      domains: input.domains ?? [],
+      mapping: input.settings.filterMapping,
+      runner: readTestRunner(input.projectDir, process.env),
+      facts: readProjectSelectionFacts(input.testTarget, input.projectDir),
+      projectDir: input.projectDir,
+    });
+  const filter = selection.vstestFilter;
   const loadedEnv = loadStageEnv(input.projectDir, input.stage);
   const trxFileName = createRunTrxFileName(input.executionId);
   const timing = input.timing ?? createInvocationTiming();
@@ -222,6 +238,7 @@ export async function executeTestRun(input: ExecuteTestRunInput): Promise<Execut
     projectDir: input.projectDir,
     testTarget: input.testTarget,
     filter,
+    mtpFilterArgs: selection.mtp.mode === "resolved" ? selection.mtp.args : undefined,
     trxFileName,
     extraEnv: loadedEnv.vars,
     workspaceRoot: input.workspaceRoot,

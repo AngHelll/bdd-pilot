@@ -102,6 +102,7 @@ import { readTreeDisplaySettings, readTreeGroupBy, readTreePresentation } from "
 import { DurationDisplayMode, formatDuration } from "../core/results/durationFormat";
 import { UnifiedSummary } from "../core/results/resultLoader";
 import { evidencePhrase, StoreEvidence } from "../core/results/resultEvidence";
+import { attributeMatchedLeaves } from "../core/results/resultAttribution";
 import {
   buildLiveMatchIndex,
   liveOutcomeKey,
@@ -563,13 +564,25 @@ export class TestTreeProvider implements vscode.TreeDataProvider<TreeNode> {
    * Updates tree decorations as individual tests finish (parsed from stdout).
    * Uses throttled refresh to stay light on large parallel runs.
    */
-  applyLiveResult(testName: string, outcome: TestOutcome): void {
+  applyLiveResult(
+    testName: string,
+    outcome: TestOutcome,
+    scope?: ReadonlySet<string> | "all" | "unknown",
+  ): void {
     const index = this.liveMatchIndexFor(this.allDomains);
     const candidates = selectLiveMatchCandidates(index, testName);
-    let matched = false;
+    const leaves = [];
     for (const ref of candidates.scenarios) {
       const key = liveOutcomeKey(ref.feature, ref.scenario, testName);
       if (!key) {
+        continue;
+      }
+      leaves.push({ key, feature: ref.feature, label: ref.scenario.name });
+    }
+    const decision = attributeMatchedLeaves(testName, leaves);
+    let matched = false;
+    for (const key of decision.writeKeys) {
+      if (scope && scope !== "all" && scope !== "unknown" && !scope.has(key)) {
         continue;
       }
       this.outcomeStore.set(key, outcome);

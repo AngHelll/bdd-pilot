@@ -9,6 +9,7 @@ import {
   matchesScenarioInFeature,
 } from "./scenarioMatch";
 import { SkipReason } from "./skipReason";
+import { attributeMatchedLeaves } from "./resultAttribution";
 import { TestOutcome, TestResult } from "./trxParser";
 import { UnifiedSummary } from "./resultLoader";
 
@@ -108,6 +109,8 @@ interface TrxApplyHonesty {
   /** Cap-N candidate testNames per leaf that matched ≥1 TRX row (debug pack). */
   candidatesByLabel: { label: string; candidateTestNames: string[]; chosenTestName?: string }[];
   residualOutlineLines: string[];
+  /** Matcher hits whose source identity stayed unresolved. Not marked absent. */
+  withheldKeys: Set<string>;
 }
 
 function collectOutlineLeaves(domains: DomainGroup[]): OutlineLeaf[] {
@@ -201,14 +204,24 @@ function resolveOutlineLeavesForTrx(
   return { resolved: leaf ? [leaf] : [], matched };
 }
 
+function mayWrite(key: string, scope: Set<string> | "all" | undefined): boolean {
+  if (!scope || scope === "all") {
+    return true;
+  }
+  return scope.has(key);
+}
+
 /**
- * Outline: Theory-first (no silent first-apply when K>1). Non-outline: first match.
+ * Outline: Theory-first inside one feature. Across features, a shared row is
+ * written only when the row text names one feature folder. Non-outline rows
+ * follow the same attribution rule.
  * Unused / ambiguous / shared classified by **result index** (not testName).
  */
 function applyTrxMatchesWithHonesty(
   store: OutcomeStoreTrxWriter,
   domains: DomainGroup[],
   summary: TrxMatchSummary,
+  scope?: Set<string> | "all",
 ): TrxApplyHonesty {
   const matchedKeys = new Set<string>();
   const chosenCounts = new Array<number>(summary.results.length).fill(0);
@@ -216,6 +229,7 @@ function applyTrxMatchesWithHonesty(
   const candidatesByLabel: TrxApplyHonesty["candidatesByLabel"] = [];
   const residualOutlineLines: string[] = [];
   const residualSeen = new Set<string>();
+  const withheldKeys = new Set<string>();
 
   const applyChosen = (
     chosenIndex: number,
@@ -266,6 +280,42 @@ function applyTrxMatchesWithHonesty(
   for (let i = 0; i < summary.results.length; i++) {
     const result = summary.results[i];
     const { resolved, matched } = resolveOutlineLeavesForTrx(result, outlineLeaves, domains);
+    const matchedPaths = new Set(matched.map((leaf) => leaf.feature.filePath));
+    if (matched.length > 1 && matchedPaths.size > 1) {
+      const decision = attributeMatchedLeaves(
+        result.testName,
+        matched.map((leaf) => ({ key: leaf.key, feature: leaf.feature, label: leaf.label })),
+      );
+      if (decision.writeKeys.length === 1) {
+        const leaf = matched.find((item) => item.key === decision.writeKeys[0]);
+        if (leaf && !matchedKeys.has(leaf.key)) {
+          withheldKeys.delete(leaf.key);
+          if (mayWrite(leaf.key, scope)) {
+            applyChosen(i, leaf.key, leaf.label, [i], false);
+          } else {
+            chosenCounts[i] += 1;
+          }
+        }
+      } else {
+        for (const leaf of matched) {
+          if (matchedKeys.has(leaf.key)) {
+            continue;
+          }
+          withheldKeys.add(leaf.key);
+          const entry = pendingOutlineAmbiguous.get(leaf.label) ?? {
+            candidateCount: 0,
+            testNames: [],
+          };
+          entry.candidateCount = Math.max(entry.candidateCount, matched.length);
+          if (entry.testNames.length < MATCHING_DEBUG_CANDIDATE_CAP) {
+            entry.testNames.push(result.testName);
+          }
+          pendingOutlineAmbiguous.set(leaf.label, entry);
+          pushResidual(result.testName, leaf.example.headers);
+        }
+      }
+      continue;
+    }
     if (resolved.length === 1) {
       const leaf = resolved[0];
       if (matchedKeys.has(leaf.key)) {
@@ -279,6 +329,10 @@ function applyTrxMatchesWithHonesty(
       }
       if (!candidateIndices.includes(i)) {
         candidateIndices.unshift(i);
+      }
+      if (!mayWrite(leaf.key, scope)) {
+        chosenCounts[i] += 1;
+        continue;
       }
       applyChosen(i, leaf.key, leaf.label, candidateIndices, false);
       continue;
@@ -308,7 +362,11 @@ function applyTrxMatchesWithHonesty(
   for (const [label, entry] of pendingOutlineAmbiguous) {
     const leaf = outlineLeaves.find((item) => item.label === label);
     if (leaf && matchedKeys.has(leaf.key)) {
+      withheldKeys.delete(leaf.key);
       continue;
+    }
+    if (leaf) {
+      withheldKeys.add(leaf.key);
     }
     ambiguousLeaves.push({
       label,
@@ -320,30 +378,97 @@ function applyTrxMatchesWithHonesty(
     });
   }
 
+  const scenarioLeaves: Array<{
+    feature: FeatureInfo;
+    scenario: ScenarioInfo;
+    key: string;
+    label: string;
+  }> = [];
   for (const domain of domains) {
     for (const feature of domain.features) {
       for (const scenario of feature.scenarios) {
         if (scenario.examples && scenario.examples.length > 0) {
           continue;
         }
-        const candidates: number[] = [];
-        for (let i = 0; i < summary.results.length; i++) {
-          if (trxRowMatchesLeaf(summary.results[i], feature, scenario)) {
-            candidates.push(i);
-          }
-        }
-        if (candidates.length === 0) {
-          continue;
-        }
-        applyChosen(
-          candidates[0],
-          scenarioKey(feature, scenario),
-          leafLabel(feature.name, scenario.name),
-          candidates,
-          true,
-        );
+        scenarioLeaves.push({
+          feature,
+          scenario,
+          key: scenarioKey(feature, scenario),
+          label: leafLabel(feature.name, scenario.name),
+        });
       }
     }
+  }
+  const matchesByRow = summary.results.map(() => [] as typeof scenarioLeaves);
+  for (const leaf of scenarioLeaves) {
+    for (let i = 0; i < summary.results.length; i++) {
+      if (trxRowMatchesLeaf(summary.results[i], leaf.feature, leaf.scenario)) {
+        matchesByRow[i].push(leaf);
+      }
+    }
+  }
+  const writable = new Map<string, { row: number; candidates: number[] }>();
+  for (let i = 0; i < summary.results.length; i++) {
+    const cohort = matchesByRow[i];
+    if (cohort.length === 0) {
+      continue;
+    }
+    const decision =
+      cohort.length === 1
+        ? { writeKeys: [cohort[0].key], withheldKeys: [] as string[] }
+        : attributeMatchedLeaves(
+            summary.results[i].testName,
+            cohort.map((leaf) => ({ key: leaf.key, feature: leaf.feature, label: leaf.label })),
+          );
+    if (decision.withheldKeys.length > 0) {
+      chosenCounts[i] = Math.max(chosenCounts[i], cohort.length);
+      for (const leaf of cohort) {
+        if (!writable.has(leaf.key)) {
+          withheldKeys.add(leaf.key);
+        }
+      }
+    }
+    for (const key of decision.writeKeys) {
+      if (writable.has(key)) {
+        continue;
+      }
+      const candidates: number[] = [];
+      for (let j = 0; j < matchesByRow.length; j++) {
+        if (matchesByRow[j].some((leaf) => leaf.key === key)) {
+          candidates.push(j);
+        }
+      }
+      writable.set(key, { row: i, candidates });
+      withheldKeys.delete(key);
+    }
+  }
+  for (const leaf of scenarioLeaves) {
+    const chosen = writable.get(leaf.key);
+    if (!chosen) {
+      continue;
+    }
+    if (!mayWrite(leaf.key, scope)) {
+      chosenCounts[chosen.row] += 1;
+      continue;
+    }
+    applyChosen(chosen.row, leaf.key, leaf.label, chosen.candidates, true);
+  }
+  for (const key of withheldKeys) {
+    if (matchedKeys.has(key)) {
+      continue;
+    }
+    const leaf = scenarioLeaves.find((item) => item.key === key);
+    if (!leaf || ambiguousLeaves.some((entry) => entry.label === leaf.label && entry.chosenTestName === undefined)) {
+      continue;
+    }
+    const names: string[] = [];
+    for (let i = 0; i < matchesByRow.length; i++) {
+      if (matchesByRow[i].some((item) => item.key === key) && names.length < MATCHING_DEBUG_CANDIDATE_CAP) {
+        names.push(summary.results[i].testName);
+      }
+    }
+    ambiguousLeaves.push({ label: leaf.label, candidateCount: Math.max(names.length, 2) });
+    candidatesByLabel.push({ label: leaf.label, candidateTestNames: names });
   }
 
   const unusedTrx: UnusedTrxRow[] = [];
@@ -361,6 +486,7 @@ function applyTrxMatchesWithHonesty(
     sharedChosenCount: chosenCounts.filter((count) => count >= 2).length,
     candidatesByLabel,
     residualOutlineLines,
+    withheldKeys,
   };
 }
 
@@ -450,9 +576,10 @@ export function finalizeScopedRunOutcomes(
   scopeKeys: Set<string>,
   matchedKeys: Set<string>,
   canceled: boolean,
+  withheldKeys?: ReadonlySet<string>,
 ): void {
   for (const key of scopeKeys) {
-    if (matchedKeys.has(key)) {
+    if (matchedKeys.has(key) || withheldKeys?.has(key)) {
       continue;
     }
     const outcome = store.get(key);
@@ -477,7 +604,12 @@ export function applyScopedTrxResults(
     return undefined;
   }
 
-  const honesty = applyTrxMatchesWithHonesty(store, domains, summary);
+  const honesty = applyTrxMatchesWithHonesty(
+    store,
+    domains,
+    summary,
+    scope === "all" ? "all" : scope,
+  );
   setMatchingDebugSource({ candidatesByLabel: honesty.candidatesByLabel });
   if (scope === "all") {
     return {
@@ -493,7 +625,13 @@ export function applyScopedTrxResults(
     };
   }
 
-  finalizeScopedRunOutcomes(store, scope, honesty.matchedKeys, !!options?.canceled);
+  finalizeScopedRunOutcomes(
+    store,
+    scope,
+    honesty.matchedKeys,
+    !!options?.canceled,
+    honesty.withheldKeys,
+  );
   return {
     ...computeTreeMappingReport(scope, store, domains),
     unusedTrx: honesty.unusedTrx,

@@ -30,9 +30,10 @@ import { PostRunFeedbackRequest } from "../core/feedback/postRunFeedback";
 import { writeRunTerminal } from "../activation/runTerminal";
 import { identityForExecutedTarget } from "../activation/projectIdentity";
 import {
-  findOutlineExampleMatchInFeature,
-  matchesScenarioInFeature,
-} from "../core/results/scenarioMatch";
+  attributeMatchedLeaves,
+  leavesMatchedByName,
+  projectAttributedResults,
+} from "../core/results/resultAttribution";
 import { appendSkipReasonToDescription, SkipReason } from "../core/results/skipReason";
 import {
   resolveCanceledLeafOutcome,
@@ -131,6 +132,8 @@ export interface PendingTestExplorerDebug {
   scenarioItems: vscode.TestItem[];
   itemData: WeakMap<vscode.TestItem, TestExplorerItemData>;
   projectDir: string;
+  /** Domains of this invocation. A later discovery does not replace them. */
+  domains: DomainGroup[];
   /** Lock/process controller claimed for this debug run. */
   lock: AbortController;
 }
@@ -403,6 +406,7 @@ export function createManagedController(deps: ControllerDeps): ManagedController
       run.end();
       return;
     }
+    const runDomains = deps.getDomains();
 
     let lastProgressState: LiveProgressState | undefined;
 
@@ -414,9 +418,9 @@ export function createManagedController(deps: ControllerDeps): ManagedController
     if (!debug) {
       deps.outcomeStore.clearForRunScope(
         runningAll ? [{ kind: "all" }] : targets,
-        deps.getDomains(),
+        runDomains,
       );
-      clearDescriptionsForScope(scenarioItems, itemData, runningAll ? "all" : targets, deps.getDomains());
+      clearDescriptionsForScope(scenarioItems, itemData, runningAll ? "all" : targets, runDomains);
       evidenceToken = deps.outcomeStore.beginExclusiveWrite();
     }
     const commitEvidence = (result: {
@@ -513,7 +517,7 @@ export function createManagedController(deps: ControllerDeps): ManagedController
         timing,
         totalExpected,
         bindingGate: deps.getBindingGate(),
-        domains: deps.getDomains(),
+        domains: runDomains,
         analyzeOptions: deps.getAnalyzeOptions(),
         onProgress: (state: LiveProgressState, event?: TestCompletionEvent) => {
           lastProgressState = state;
@@ -530,6 +534,7 @@ export function createManagedController(deps: ControllerDeps): ManagedController
             deps.outcomeStore,
             deps.getLocale(),
             readTreeDisplaySettings(),
+            runDomains,
           );
           notePresentation("live.progress");
         },
@@ -559,6 +564,7 @@ export function createManagedController(deps: ControllerDeps): ManagedController
           display: readTreeDisplaySettings(),
           canceled: true,
           exitCode: result.exitCode,
+          domains: runDomains,
         });
         if (result.summary) {
           deps.onResultsApplied?.(result.summary, { targets, canceled: true });
@@ -585,7 +591,14 @@ export function createManagedController(deps: ControllerDeps): ManagedController
       }
 
       if (debug && result.debugStarted) {
-        pendingDebugRun = { run, scenarioItems, itemData, projectDir: project.projectDir, lock };
+        pendingDebugRun = {
+          run,
+          scenarioItems,
+          itemData,
+          projectDir: project.projectDir,
+          domains: runDomains,
+          lock,
+        };
         debugRunHeld = true;
         return;
       }
@@ -609,6 +622,7 @@ export function createManagedController(deps: ControllerDeps): ManagedController
         display: readTreeDisplaySettings(),
         canceled: false,
         exitCode: result.exitCode,
+        domains: runDomains,
       });
       if (result.summary) {
         deps.onResultsApplied?.(result.summary, { targets, canceled: false });
@@ -672,6 +686,7 @@ export function createManagedController(deps: ControllerDeps): ManagedController
         display: readTreeDisplaySettings(),
         canceled: false,
         exitCode: 0,
+        domains: pending.domains,
       });
     } else {
       const msg = buildInfraTestMessage(outputBuffer, deps.getAnalyzeOptions(), completionKind);
@@ -834,22 +849,20 @@ function applyLiveTestRunResult(
   outcomeStore: OutcomeStore,
   locale: PilotLocale,
   display: TestExplorerDisplaySettings,
+  domains: DomainGroup[],
 ): void {
+  const decision = attributeMatchedLeaves(event.testName, leavesMatchedByName(domains, event.testName));
+  const write = new Set(decision.writeKeys);
   for (const item of scenarioItems) {
     const data = itemData.get(item);
     if (data?.kind !== "scenario" && data?.kind !== "outlineRow") {
       continue;
     }
-    const matched =
+    const key =
       data.kind === "outlineRow"
-        ? !!findOutlineExampleMatchInFeature(
-            event.testName,
-            data.feature,
-            data.scenario,
-            [data.example],
-          )
-        : matchesScenarioInFeature(event.testName, data.feature, data.scenario);
-    if (!matched) {
+        ? outlineRowKey(data.feature, data.scenario, data.example.rowIndex)
+        : scenarioKey(data.feature, data.scenario);
+    if (!write.has(key)) {
       continue;
     }
     storeOutcomeForItem(outcomeStore, data, event.outcome);
@@ -899,6 +912,7 @@ interface ApplyRunResultsOptions {
   display: TestExplorerDisplaySettings;
   canceled: boolean;
   exitCode: number | null;
+  domains: DomainGroup[];
 }
 
 function applyRunResults(opts: ApplyRunResultsOptions): void {
@@ -921,39 +935,36 @@ function applyRunResults(opts: ApplyRunResultsOptions): void {
     return;
   }
 
+  const projection = opts.summary
+    ? projectAttributedResults(opts.summary.results, opts.domains)
+    : undefined;
   for (const item of opts.scenarioItems) {
-    applyLeafRunResult(item, opts);
+    applyLeafRunResult(item, opts, projection);
   }
 }
 
-function applyLeafRunResult(item: vscode.TestItem, opts: ApplyRunResultsOptions): void {
+function applyLeafRunResult(
+  item: vscode.TestItem,
+  opts: ApplyRunResultsOptions,
+  projection: ReturnType<typeof projectAttributedResults<UnifiedSummary["results"][number]>> | undefined,
+): void {
   const data = opts.itemData.get(item);
   if (data?.kind !== "scenario" && data?.kind !== "outlineRow") {
     opts.run.skipped(item);
     return;
   }
 
-  const match = opts.summary
-    ? data.kind === "outlineRow"
-      ? opts.summary.results.find((r) =>
-          findOutlineExampleMatchInFeature(
-            r.testName,
-            data.feature,
-            data.scenario,
-            [data.example],
-          ),
-        )
-      : opts.summary.results.find((r) =>
-          matchesScenarioInFeature(r.testName, data.feature, data.scenario),
-        )
-    : undefined;
+  const storedKey = outlineOrScenarioKey(data);
+  if (projection?.withheld.has(storedKey) && !projection.byKey.has(storedKey)) {
+    return;
+  }
+  const match = projection?.byKey.get(storedKey);
 
   if (match) {
     applyMatchedOutcomeToRun(item, data, match, opts);
     return;
   }
 
-  const storedKey = outlineOrScenarioKey(data);
   const storedOutcome = opts.outcomeStore.get(storedKey);
   const storedDuration = opts.outcomeStore.getDuration(storedKey);
   const storedError = opts.outcomeStore.getErrorMessage(storedKey);

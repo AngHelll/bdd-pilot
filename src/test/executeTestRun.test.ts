@@ -454,6 +454,22 @@ describe("executeTestRun", () => {
     assert.strictEqual(merged.summary?.results[0]?.testName, "OrdersFeature.PlaceOrder");
     resetTraceState();
   });
+
+  it("does not start a second process when the runner exits with an error", async () => {
+    const projectDir = createProject();
+    const script: ScriptedRun = { mode: "complete", exitCode: 1, stdout: "testhost error\n" };
+    let calls = 0;
+    const inner = scriptedRun(script);
+    const result = await executeTestRun(
+      input(projectDir, [scenarioTarget(projectDir)], async (req, callbacks, signal) => {
+        calls += 1;
+        return inner(req, callbacks, signal);
+      }),
+    );
+    assert.strictEqual(calls, 1);
+    assert.strictEqual(result.exitCode, 1);
+    assert.ok(!script.seenArgs?.includes("--list-tests"));
+  });
 });
 
 function plantCucumber(projectDir: string, body: string, mtimeMs: number): void {

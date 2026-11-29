@@ -10,8 +10,8 @@ import { toReqnrollIdentifierPart } from "./reqnrollIdentifier";
 export type RunTarget =
   | { kind: "all" }
   | { kind: "domain"; group: DomainGroup }
-  | { kind: "feature"; feature: FeatureInfo }
-  | { kind: "scenario"; feature: FeatureInfo; scenario: ScenarioInfo }
+  | { kind: "feature"; feature: FeatureInfo; ambiguousSource?: boolean }
+  | { kind: "scenario"; feature: FeatureInfo; scenario: ScenarioInfo; ambiguousSource?: boolean }
   | {
       kind: "outlineRow";
       feature: FeatureInfo;

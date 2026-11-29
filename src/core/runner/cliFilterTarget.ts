@@ -17,22 +17,31 @@ export class CliFilterNotFoundError extends Error {
   }
 }
 
-function findFeatureByPath(domains: ReturnType<typeof discoverDomains>, projectDir: string, featurePath: string): FeatureInfo | undefined {
+function findFeatureByPath(
+  domains: ReturnType<typeof discoverDomains>,
+  projectDir: string,
+  featurePath: string,
+): { feature: FeatureInfo; ambiguousSource: boolean } | undefined {
   const normalizedPath = featurePath.replace(/\\/g, "/");
   const basename = path.basename(normalizedPath).toLowerCase();
+  let basenameHit: FeatureInfo | undefined;
+  let basenameHits = 0;
 
   for (const domain of domains) {
     for (const feature of domain.features) {
       const rel = path.relative(projectDir, feature.filePath).split(path.sep).join("/");
       if (rel.toLowerCase() === normalizedPath.toLowerCase()) {
-        return feature;
+        return { feature, ambiguousSource: false };
       }
       if (path.basename(feature.filePath).toLowerCase() === basename) {
-        return feature;
+        basenameHits += 1;
+        if (!basenameHit) {
+          basenameHit = feature;
+        }
       }
     }
   }
-  return undefined;
+  return basenameHit ? { feature: basenameHit, ambiguousSource: basenameHits > 1 } : undefined;
 }
 
 /** Resolves CLI scope flags to a RunTarget and human scope label. */
@@ -59,10 +68,11 @@ export function resolveCliFilterTarget(
     return { target, scopeLabel: formatRunTargetScopeLabels([target])[0] };
   }
 
-  const feature = findFeatureByPath(domains, absProjectDir, opts.featurePath);
-  if (!feature) {
+  const found = findFeatureByPath(domains, absProjectDir, opts.featurePath);
+  if (!found) {
     throw new CliFilterNotFoundError(`Feature not found: ${opts.featurePath}`);
   }
+  const { feature, ambiguousSource } = found;
 
   if (opts.scenarioName !== undefined) {
     const scenarioName = opts.scenarioName.trim();
@@ -70,10 +80,10 @@ export function resolveCliFilterTarget(
     if (!scenario) {
       throw new CliFilterNotFoundError(`Scenario not found: ${opts.scenarioName}`);
     }
-    const target: RunTarget = { kind: "scenario", feature, scenario };
+    const target: RunTarget = { kind: "scenario", feature, scenario, ...(ambiguousSource ? { ambiguousSource } : {}) };
     return { target, scopeLabel: formatRunTargetScopeLabels([target])[0] };
   }
 
-  const target: RunTarget = { kind: "feature", feature };
+  const target: RunTarget = { kind: "feature", feature, ...(ambiguousSource ? { ambiguousSource } : {}) };
   return { target, scopeLabel: formatRunTargetScopeLabels([target])[0] };
 }
