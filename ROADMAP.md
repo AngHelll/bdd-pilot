@@ -1411,4 +1411,4 @@ src/
 
 ---
 
-*Last updated: v1.80.0 execution identity published to Marketplace and Open VSX.*
+*Last updated: v1.81.0 observed execution timing published to Marketplace and Open VSX.*
