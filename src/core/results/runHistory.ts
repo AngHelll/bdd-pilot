@@ -1,3 +1,4 @@
+import type { ObservedInterval } from "./observedTiming";
 import { TestOutcome } from "./trxParser";
 
 export interface ScenarioRunRecord {
@@ -70,6 +71,17 @@ export interface RunHistoryEntry {
   authorityPath?: string;
   /** Wall clock of this invocation. Duration is derived from it. */
   startedAt?: number;
+  /**
+   * Observed intervals copied from the invocation that wrote this entry.
+   * Omitted on legacy entries. Absence is not a measured zero.
+   */
+  intervals?: ObservedInterval[];
+  /**
+   * Monotonic-bracket residue for this invocation.
+   * Present only when the producer could place the process and the result read
+   * inside the bracket without overlap. Not a subtraction from `durationMs`.
+   */
+  unattributedMs?: number;
 }
 
 /** Legacy entries without `runKind` behave as a normal run. */

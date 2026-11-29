@@ -11,6 +11,11 @@ import {
   PublicationRecord,
   storeEvidenceFromPublication,
 } from "../core/results/resultEvidence";
+import {
+  createInvocationTiming,
+  ensureListTestsRecorded,
+  measureAwaitedListTests,
+} from "../core/results/observedTiming";
 import { resolveRunKind, ExecutionOrigin, RunKind } from "../core/results/runHistory";
 import { identityForExecutedTarget } from "./projectIdentity";
 import { RunTarget, buildCombinedFilter, selectionHasIndistinguishableOutlineRow } from "../core/runner/filterBuilder";
@@ -306,8 +311,9 @@ export function createRunExecutor(deps: RunExecutionDeps) {
       return;
     }
 
+    const timing = createInvocationTiming();
     if (opts?.debug && deps.treeProvider.needsTheoryDiscovery()) {
-      await deps.enrichTheoryRows(undefined, "debug");
+      await measureAwaitedListTests(timing, () => deps.enrichTheoryRows(undefined, "debug"));
     }
 
     if (
@@ -504,6 +510,7 @@ export function createRunExecutor(deps: RunExecutionDeps) {
         const closeEvidence = (
           publication: PublicationRecord | undefined,
           canceled: boolean,
+          executionId?: string,
         ): void => {
           if (evidenceToken === undefined || evidenceClosed) {
             return;
@@ -516,6 +523,7 @@ export function createRunExecutor(deps: RunExecutionDeps) {
           deps.treeProvider.commitOutcomeEvidence(
             evidenceToken,
             storeEvidenceFromPublication(publication, canceled ? "canceled" : "completed"),
+            executionId,
           );
         };
 
@@ -526,7 +534,9 @@ export function createRunExecutor(deps: RunExecutionDeps) {
           if (!opts?.debug && deps.treeProvider.needsTheoryDiscovery()) {
             progress.report({ message: deps.tr("progress.discovering") });
             try {
-              await deps.enrichTheoryRows(controller.signal, "run");
+              await measureAwaitedListTests(timing, () =>
+                deps.enrichTheoryRows(controller.signal, "run"),
+              );
             } catch {
               // list-tests canceled — handled below via signal.aborted
             }
@@ -564,21 +574,23 @@ export function createRunExecutor(deps: RunExecutionDeps) {
             })
           ) {
             let listed: number | undefined;
-            try {
-              const names = await listDotnetTestsWithBudget(
-                {
-                  dotnetPath: settings.dotnetPath || "dotnet",
-                  projectDir: project.projectDir,
-                  testTarget: project.testTarget,
-                  filter: scopedFilter,
-                },
-                DISCOVER_LIST_TIMEOUT_MS,
-                controller.signal,
-              );
-              listed = names.length;
-            } catch {
-              listed = undefined;
-            }
+            await measureAwaitedListTests(timing, async () => {
+              try {
+                const names = await listDotnetTestsWithBudget(
+                  {
+                    dotnetPath: settings.dotnetPath || "dotnet",
+                    projectDir: project.projectDir,
+                    testTarget: project.testTarget,
+                    filter: scopedFilter,
+                  },
+                  DISCOVER_LIST_TIMEOUT_MS,
+                  controller.signal,
+                );
+                listed = names.length;
+              } catch {
+                listed = undefined;
+              }
+            });
             if (stopIfCanceledBeforeStart()) {
               return;
             }
@@ -601,6 +613,7 @@ export function createRunExecutor(deps: RunExecutionDeps) {
             writeRunTerminal(chunk);
           };
 
+          ensureListTestsRecorded(timing);
           const identity = identityForExecutedTarget(project.testTarget);
           const result = await deps.runService.runExecution({
             targets: runTargets,
@@ -617,6 +630,7 @@ export function createRunExecutor(deps: RunExecutionDeps) {
             projectLabel: identity?.projectLabel,
             locale: runLocale,
             signal: controller.signal,
+            timing,
             totalExpected,
             bindingGate: readBindingGate(),
             domains: deps.treeProvider.getDomains(),
@@ -638,7 +652,7 @@ export function createRunExecutor(deps: RunExecutionDeps) {
             if (result.summary) {
               deps.applyRunSummaryToTree(result.summary, runTargets, { canceled: true });
             }
-            closeEvidence(result.publication, true);
+            closeEvidence(result.publication, true, result.historyEntry?.id);
             deps.notifyPostRunFeedback({
               canceled: true,
               debug: false,
@@ -660,7 +674,7 @@ export function createRunExecutor(deps: RunExecutionDeps) {
           if (result.summary) {
             deps.applyRunSummaryToTree(result.summary, runTargets, { rawFilter: !!opts?.rawFilter });
           }
-          closeEvidence(result.publication, false);
+          closeEvidence(result.publication, false, result.historyEntry?.id);
           deps.notifyPostRunFeedback({
             canceled: false,
             debug: false,

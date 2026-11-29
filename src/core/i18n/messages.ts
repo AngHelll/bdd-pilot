@@ -141,6 +141,79 @@ const EN = {
   "evidence.restoredTrx": "Restored from TRX",
   "evidence.noEvidence": "No accepted evidence",
   "evidence.noEvidenceDetail": "This run did not leave an accepted report.",
+  "timing.hero.listTests": "Longest observed: list-tests wait, {duration}.",
+  "timing.hero.listTestsUnfinished":
+    "Longest observed: list-tests wait, {duration}. Unfinished observations excluded.",
+  "timing.hero.process": "Longest observed: test process, {duration}.",
+  "timing.hero.processUnfinished":
+    "Longest observed: test process, {duration}. Unfinished observations excluded.",
+  "timing.hero.resultRead": "Longest observed: reading results, {duration}.",
+  "timing.hero.resultReadUnfinished":
+    "Longest observed: reading results, {duration}. Unfinished observations excluded.",
+  "timing.hero.tie": "Longest observed: {kinds}, {duration}.",
+  "timing.hero.tieUnfinished": "Longest observed: {kinds}, {duration}. Unfinished observations excluded.",
+  "timing.hero.debug": "Debug session, including pauses.",
+  "timing.hero.title.listTests": "Finished before the recorded duration.",
+  "timing.hero.title.process": "The child process Pilot launched, not exclusive scenario time.",
+  "timing.hero.title.resultRead": "Pilot reading the report, not scenario time.",
+  "timing.hero.title.debug": "The recorded duration includes time spent stopped.",
+  "timing.recorded": "Recorded duration: {duration}.",
+  "timing.recordedAbsent": "The recorded duration was not observed.",
+  "timing.beforeClock": "Before the recorded duration, list-tests waits totaled {duration}.",
+  "timing.beforeClockNone": "This run did not wait for list-tests.",
+  "timing.beforeClockIncomplete": "A list-tests wait did not finish. There is no combined total.",
+  "timing.listTests.measured":
+    "list-tests wait: {duration}. This is time Pilot waited. It does not show that the child process had exited.",
+  "timing.listTests.notApplicable": "list-tests does not apply to this run.",
+  "timing.listTests.incomplete": "A list-tests wait did not finish. No duration is recorded for it.",
+  "timing.listTests.notObserved": "The list-tests wait was not observed.",
+  "timing.process.measured":
+    "Test process, from the observed spawn to the observed close: {duration}. This is not exclusive scenario execution time.",
+  "timing.process.notApplicable": "Pilot did not launch a child test process.",
+  "timing.process.incomplete": "The test process close was not observed. No process duration is recorded.",
+  "timing.process.notObserved": "The test process was not observed.",
+  "timing.process.canceled":
+    "The process interval ended after cancellation. The duration is the time until close.",
+  "timing.resultRead.measured": "Reading results: {duration}.",
+  "timing.resultRead.incomplete": "Reading results did not finish. No duration is recorded.",
+  "timing.resultRead.notObserved": "Reading results was not observed.",
+  "timing.unattributed":
+    "Unattributed time inside the monotonic bracket, not a subtraction from the recorded duration: {duration}.",
+  "timing.scenarios.absent": "No accepted scenario durations.",
+  "timing.scenarios.complete":
+    "Accepted scenario durations total {duration} across {count} rows. That is time the report attributes to scenarios. It is not subtracted from the process.",
+  "timing.scenarios.partial":
+    "Accepted scenario durations that are present total {duration} across {count} rows. {missing} rows have no duration and are not counted as zero. That is time the report attributes to scenarios. It is not subtracted from the process.",
+  "timing.scenarios.exceedsProcess":
+    "The scenario total is greater than the process interval. Pilot does not treat the difference as overhead.",
+  "timing.kind.listTests": "list-tests wait",
+  "timing.kind.process": "test process",
+  "timing.kind.resultRead": "reading results",
+  "timing.row.recorded": "Recorded",
+  "timing.row.unattributed": "Unattributed",
+  "timing.row.scenarios": "Scenarios",
+  "timing.row.listTestsTotal": "list-tests, total",
+  "timing.value.notApplicable": "Does not apply",
+  "timing.value.incomplete": "Not finished",
+  "timing.value.notObserved": "Not observed",
+  "timing.value.afterCancel": "{duration} · after cancel",
+  "timing.value.scenariosNone": "None",
+  "timing.value.scenarios": "{duration} · {count}",
+  "timing.value.scenariosPartial": "{duration} · {count}, {missing} missing",
+  "timing.notes.summary": "About these times",
+  "timing.notes.clocks":
+    "list-tests waits finish before the recorded duration, which starts when the TRX is designated. A wait is time Pilot held, not proof the child had exited.",
+  "timing.notes.noTotal": "A list-tests wait did not finish, so there is no combined total.",
+  "timing.notes.process":
+    "The test process is the child Pilot launched, from the observed spawn to the observed close. It is not exclusive scenario time.",
+  "timing.notes.scenarios":
+    "Scenario figures come from the report. They are not subtracted from the process, and a row without a duration is not zero.",
+  "timing.notes.exceeds":
+    "The scenario total is greater than the process interval. That difference is not overhead.",
+  "timing.notes.unattributed":
+    "Unattributed time sits inside the monotonic bracket. It is not a subtraction from the recorded duration.",
+  "timing.notes.debug":
+    "This recorded duration is the debug session, including time spent stopped. Pilot did not time a child test process.",
   "evidence.staleCucumber": "The Cucumber report is older than this run.",
   "evidence.trxUnusable": "The TRX for this run could not be used.",
   "evidence.cucumberUntied": "The Cucumber report could not be tied to this run.",
@@ -673,6 +746,80 @@ const ES: Record<keyof typeof EN, string> = {
   "evidence.restoredTrx": "Restaurado desde TRX",
   "evidence.noEvidence": "Sin evidencia aceptada",
   "evidence.noEvidenceDetail": "Esta ejecución no dejó un reporte aceptado.",
+  "timing.hero.listTests": "Más largo observado: espera de list-tests, {duration}.",
+  "timing.hero.listTestsUnfinished":
+    "Más largo observado: espera de list-tests, {duration}. Observaciones sin terminar excluidas.",
+  "timing.hero.process": "Más largo observado: proceso de test, {duration}.",
+  "timing.hero.processUnfinished":
+    "Más largo observado: proceso de test, {duration}. Observaciones sin terminar excluidas.",
+  "timing.hero.resultRead": "Más largo observado: lectura de resultados, {duration}.",
+  "timing.hero.resultReadUnfinished":
+    "Más largo observado: lectura de resultados, {duration}. Observaciones sin terminar excluidas.",
+  "timing.hero.tie": "Más largo observado: {kinds}, {duration}.",
+  "timing.hero.tieUnfinished":
+    "Más largo observado: {kinds}, {duration}. Observaciones sin terminar excluidas.",
+  "timing.hero.debug": "Sesión de debug, pausas incluidas.",
+  "timing.hero.title.listTests": "Terminó antes de la duración registrada.",
+  "timing.hero.title.process": "El proceso hijo que Pilot lanzó, no el tiempo exclusivo de los escenarios.",
+  "timing.hero.title.resultRead": "La lectura de Pilot, no el tiempo de los escenarios.",
+  "timing.hero.title.debug": "La duración registrada incluye el tiempo detenido.",
+  "timing.recorded": "Duración registrada: {duration}.",
+  "timing.recordedAbsent": "La duración registrada no se observó.",
+  "timing.beforeClock": "Antes de la duración registrada, las esperas de list-tests suman {duration}.",
+  "timing.beforeClockNone": "Esta corrida no esperó list-tests.",
+  "timing.beforeClockIncomplete": "Hay una espera de list-tests sin terminar. No hay un total combinado.",
+  "timing.listTests.measured":
+    "Espera de list-tests: {duration}. Es el tiempo que Pilot aguardó. No demuestra que el proceso hijo hubiera terminado.",
+  "timing.listTests.notApplicable": "list-tests no corresponde a esta corrida.",
+  "timing.listTests.incomplete": "Una espera de list-tests no terminó. No hay duración.",
+  "timing.listTests.notObserved": "La espera de list-tests no se observó.",
+  "timing.process.measured":
+    "Proceso de test, del spawn observado al close observado: {duration}. No es el tiempo exclusivo de ejecución de los escenarios.",
+  "timing.process.notApplicable": "Pilot no lanzó un proceso hijo de test.",
+  "timing.process.incomplete": "No se observó el close del proceso de test. No hay duración de proceso.",
+  "timing.process.notObserved": "El proceso de test no se observó.",
+  "timing.process.canceled":
+    "El intervalo del proceso terminó después de la cancelación. La cifra es el tiempo hasta el close.",
+  "timing.resultRead.measured": "Lectura de resultados: {duration}.",
+  "timing.resultRead.incomplete": "La lectura de resultados no terminó. No hay duración.",
+  "timing.resultRead.notObserved": "La lectura de resultados no se observó.",
+  "timing.unattributed":
+    "Tiempo no atribuido dentro del corchete monotónico, no una resta de la duración registrada: {duration}.",
+  "timing.scenarios.absent": "No hay duraciones de escenario aceptadas.",
+  "timing.scenarios.complete":
+    "Las duraciones de escenario aceptadas suman {duration} en {count} filas. Es tiempo que el reporte atribuye a los escenarios. No se resta del proceso.",
+  "timing.scenarios.partial":
+    "Las duraciones de escenario aceptadas que existen suman {duration} en {count} filas. {missing} filas no tienen duración y no cuentan como cero. Es tiempo que el reporte atribuye a los escenarios. No se resta del proceso.",
+  "timing.scenarios.exceedsProcess":
+    "La suma de escenarios es mayor que el intervalo del proceso. Pilot no trata la diferencia como overhead.",
+  "timing.kind.listTests": "espera de list-tests",
+  "timing.kind.process": "proceso de test",
+  "timing.kind.resultRead": "lectura de resultados",
+  "timing.row.recorded": "Registrada",
+  "timing.row.unattributed": "No atribuido",
+  "timing.row.scenarios": "Escenarios",
+  "timing.row.listTestsTotal": "list-tests, total",
+  "timing.value.notApplicable": "No corresponde",
+  "timing.value.incomplete": "Sin terminar",
+  "timing.value.notObserved": "No observado",
+  "timing.value.afterCancel": "{duration} · tras cancelar",
+  "timing.value.scenariosNone": "Ninguna",
+  "timing.value.scenarios": "{duration} · {count}",
+  "timing.value.scenariosPartial": "{duration} · {count}, {missing} sin duración",
+  "timing.notes.summary": "Sobre estos tiempos",
+  "timing.notes.clocks":
+    "Las esperas de list-tests terminan antes de la duración registrada, que empieza al designar el TRX. Una espera es el tiempo que Pilot aguardó, no la prueba de que el hijo hubiera terminado.",
+  "timing.notes.noTotal": "Una espera de list-tests no terminó, así que no hay un total combinado.",
+  "timing.notes.process":
+    "El proceso de test es el hijo que Pilot lanzó, del spawn observado al close observado. No es el tiempo exclusivo de los escenarios.",
+  "timing.notes.scenarios":
+    "Las cifras de escenario vienen del reporte. No se restan del proceso, y una fila sin duración no es cero.",
+  "timing.notes.exceeds":
+    "La suma de escenarios es mayor que el intervalo del proceso. Esa diferencia no es overhead.",
+  "timing.notes.unattributed":
+    "El tiempo no atribuido está dentro del corchete monotónico. No es una resta de la duración registrada.",
+  "timing.notes.debug":
+    "Esta duración registrada es la sesión de debug, incluidas las pausas. Pilot no midió un proceso hijo de test.",
   "evidence.staleCucumber": "El reporte Cucumber es anterior a esta ejecución.",
   "evidence.trxUnusable": "No se pudo usar el TRX de esta ejecución.",
   "evidence.cucumberUntied": "No se pudo asociar el reporte Cucumber a esta ejecución.",

@@ -587,4 +587,157 @@ describe("dashboardView", () => {
     assert.doesNotMatch(view.main, /<td class="pass">4<\/td>/);
     assert.doesNotMatch(view.header, /History ·/);
   });
+
+  it("does not attach a later entry's intervals to results painted by an earlier run", () => {
+    const projectKey = "aaaaaaaaaaaaaaaa/A.csproj";
+    const published = {
+      publication: "accepted" as const,
+      source: "trx" as const,
+      acceptanceReason: "trx-usable" as const,
+      authority: "trx" as const,
+    };
+    const painted = entry({
+      id: "bbbbbbbbbbbbbbbb",
+      stage: "test",
+      projectKey,
+      projectLabel: "A.csproj",
+      durationMs: 100,
+      ...published,
+      intervals: [{ kind: "test-process", status: "measured", durationMs: 50 }],
+    });
+    const later = entry({
+      id: "aaaaaaaaaaaaaaaa",
+      stage: "test",
+      projectKey,
+      timestamp: 2,
+      durationMs: 100,
+      ...published,
+      intervals: [{ kind: "list-tests", status: "measured", durationMs: 4321 }],
+    });
+    const history = [painted, later];
+    const mismatched = regions({
+      history,
+      context: {
+        activeProjectKey: projectKey,
+        paintedExecutionId: painted.id,
+        lastKnown: {
+          passed: painted.passed,
+          failed: 0,
+          skipped: 0,
+          provenance: "fromLiveSession",
+          durationMs: later.durationMs,
+          historyTimestamp: later.timestamp,
+        },
+      },
+    });
+    assert.doesNotMatch(mismatched.header, /4\.3 s/);
+    assert.match(mismatched.main, /4\.3 s/);
+
+    const matched = regions({
+      history,
+      context: {
+        activeProjectKey: projectKey,
+        paintedExecutionId: later.id,
+        lastKnown: {
+          passed: 1,
+          failed: 0,
+          skipped: 0,
+          provenance: "fromLiveSession",
+          durationMs: later.durationMs,
+          historyTimestamp: later.timestamp,
+        },
+      },
+    });
+    assert.match(matched.header, /Longest observed: list-tests wait, 4\.3 s/);
+    assert.match(matched.header, /title="Finished before the recorded duration\."/);
+    assert.doesNotMatch(matched.header, /longest finished observed interval/);
+    assert.match(matched.main, /class="timing-rows"/);
+    assert.match(matched.main, /About these times/);
+    assert.doesNotMatch(matched.main, /Longest observed/);
+    assert.doesNotMatch(matched.main, /Project · A\.csproj/);
+    assert.match(matched.main, /A\.csproj/);
+  });
+
+  it("omits the hero sentence for a rehydrated snapshot, another project, and a legacy entry", () => {
+    const projectKey = "aaaaaaaaaaaaaaaa/A.csproj";
+    const timed = entry({
+      id: "aaaaaaaaaaaaaaaa",
+      stage: "test",
+      projectKey,
+      projectLabel: "A.csproj",
+      durationMs: 100,
+      publication: "accepted",
+      source: "trx",
+      acceptanceReason: "trx-usable",
+      authority: "trx",
+      intervals: [{ kind: "list-tests", status: "measured", durationMs: 4321 }],
+    });
+    const rehydrated = regions({
+      history: [timed],
+      context: {
+        activeProjectKey: projectKey,
+        paintedExecutionId: timed.id,
+        lastKnown: {
+          passed: 1,
+          failed: 0,
+          skipped: 0,
+          provenance: "fromRehydrate",
+          durationMs: 100,
+        },
+      },
+    });
+    assert.doesNotMatch(rehydrated.header, /4\.3 s/);
+
+    const other = regions({
+      history: [
+        timed,
+        entry({
+          id: "cccccccccccccccc",
+          stage: "test",
+          projectKey: "bbbbbbbbbbbbbbbb/B.csproj",
+          durationMs: 20,
+        }),
+      ],
+      context: {
+        activeProjectKey: "bbbbbbbbbbbbbbbb/B.csproj",
+        paintedExecutionId: "cccccccccccccccc",
+        lastKnown: {
+          passed: 1,
+          failed: 0,
+          skipped: 0,
+          provenance: "fromLiveSession",
+          durationMs: 20,
+        },
+      },
+    });
+    assert.doesNotMatch(other.header, /4\.3 s/);
+
+    const legacy = regions({
+      history: [
+        entry({
+          id: "legacylegacylegacy",
+          stage: "test",
+          projectKey,
+          durationMs: 80,
+          publication: "accepted",
+          source: "trx",
+          acceptanceReason: "trx-usable",
+          authority: "trx",
+        }),
+      ],
+      context: {
+        activeProjectKey: projectKey,
+        lastKnown: {
+          passed: 1,
+          failed: 0,
+          skipped: 0,
+          provenance: "fromHistory",
+          durationMs: 80,
+        },
+      },
+    });
+    assert.doesNotMatch(legacy.header, /Longest observed/);
+    assert.doesNotMatch(legacy.main, /timing-rows/);
+    assert.match(legacy.main, /Accepted TRX/);
+  });
 });

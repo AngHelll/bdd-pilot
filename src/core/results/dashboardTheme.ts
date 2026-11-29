@@ -171,6 +171,27 @@ details.run-evidence { margin-top: 0.15em; }
 details.run-evidence > summary { cursor: pointer; color: var(--pilot-text-2); }
 details.run-evidence > summary:focus { outline: 1px solid var(--vscode-focusBorder, var(--pilot-text-2)); }
 details.run-evidence .hint { margin: 0.15em 0 0; }
+.timing-rows {
+  display: grid;
+  grid-template-columns: minmax(7.5em, max-content) auto;
+  column-gap: 0.75em;
+  row-gap: 0.15em;
+  margin: 0.45em 0 0;
+  font-size: 0.92em;
+}
+.timing-rows dt { color: var(--pilot-text-2); }
+.timing-rows dd {
+  margin: 0;
+  font-family: var(--pilot-mono);
+  font-variant-numeric: tabular-nums;
+}
+details.timing-notes { margin-top: 0.35em; }
+details.timing-notes > summary {
+  cursor: pointer;
+  color: var(--pilot-text-2);
+  font-size: 0.92em;
+}
+details.timing-notes > summary:focus { outline: 1px solid var(--vscode-focusBorder, var(--pilot-text-2)); }
 table { border-collapse: collapse; width: 100%; margin-top: 8px; font-size: 0.92em; }
 th, td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--pilot-border); vertical-align: top; }
 th { color: var(--pilot-text-2); font-weight: 600; }

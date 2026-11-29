@@ -13,6 +13,8 @@ interface EvidenceBinding {
   passed: number;
   failed: number;
   skipped: number;
+  /** Set only when this binding is the run that painted the current keys. */
+  executionId?: string;
 }
 
 /** Shared pass/fail decorations for the BDD tree and native Test Explorer. */
@@ -47,7 +49,7 @@ export class OutcomeStore {
    * Retained keys from another operation refuse the bind, even when the counts match.
    * A stale token is a no-op and leaves the current note in place.
    */
-  commitExclusiveEvidence(token: number, evidence: StoreEvidence): boolean {
+  commitExclusiveEvidence(token: number, evidence: StoreEvidence, executionId?: string): boolean {
     if (this.openKeys === undefined || token !== this.openToken) {
       return false;
     }
@@ -66,6 +68,7 @@ export class OutcomeStore {
       evidence,
       keys: new Set(this.outcomes.keys()),
       ...counts,
+      ...(evidence.kind === "run" && executionId ? { executionId } : {}),
     };
     return true;
   }
@@ -106,6 +109,17 @@ export class OutcomeStore {
       return undefined;
     }
     return binding.evidence;
+  }
+
+  /**
+   * Execution id of the run that still owns the visible evidence.
+   * Empty when the note is restored, stale, or was not given an id.
+   */
+  paintedExecutionId(): string | undefined {
+    if (this.evidence()?.kind !== "run") {
+      return undefined;
+    }
+    return this.binding?.executionId;
   }
 
   set(key: string, outcome: TestOutcome, durationMs?: number, errorMessage?: string): void {

@@ -273,6 +273,7 @@ export function activate(context: vscode.ExtensionContext): PilotRunApiV1 {
       running: summary.running,
       activeProjectKey: identityForExecutedTarget(projectHub.getProjectContext()?.testTarget)?.projectKey,
       activeProjectLabel: identityForExecutedTarget(projectHub.getProjectContext()?.testTarget)?.projectLabel,
+      paintedExecutionId: outcomeStore.paintedExecutionId(),
     };
   };
 
@@ -750,6 +751,7 @@ export function activate(context: vscode.ExtensionContext): PilotRunApiV1 {
         outcomeStore.commitExclusiveEvidence(
           token,
           storeEvidenceFromPublication(publication, "completed"),
+          debugResult.historyEntry?.id,
         );
       } else {
         treeProvider.applyResults(debugResult.summary);

@@ -130,6 +130,27 @@ describe("OutcomeStore", () => {
     assert.strictEqual(authorityOf(store.evidence()), "cucumber");
   });
 
+  it("keeps the painted execution id only while that run's evidence is current", () => {
+    const store = new OutcomeStore();
+    const painted = store.beginExclusiveWrite();
+    store.set("a", "passed");
+    assert.strictEqual(store.commitExclusiveEvidence(painted, trxEvidence, "e-painted"), true);
+    assert.strictEqual(store.paintedExecutionId(), "e-painted");
+
+    const stale = store.beginExclusiveWrite();
+    store.beginExclusiveWrite();
+    store.set("a", "failed");
+    assert.strictEqual(store.commitExclusiveEvidence(stale, trxEvidence, "e-late"), false);
+    assert.strictEqual(store.paintedExecutionId(), undefined);
+
+    const current = store.beginExclusiveWrite();
+    store.set("a", "passed");
+    assert.strictEqual(store.commitExclusiveEvidence(current, trxEvidence, "e-current"), true);
+    assert.strictEqual(store.paintedExecutionId(), "e-current");
+    assert.strictEqual(store.commitExclusiveEvidence(painted, trxEvidence, "e-late"), false);
+    assert.strictEqual(store.paintedExecutionId(), "e-current");
+  });
+
   it("clears the note on full clear, scoped clear, and a skip reason outside the batch", () => {
     const store = new OutcomeStore();
     const token = store.beginExclusiveWrite();

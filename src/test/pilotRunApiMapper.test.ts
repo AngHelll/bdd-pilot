@@ -333,6 +333,14 @@ describe("pilotRunApiMapper", () => {
     assert.strictEqual(last.projectKey, "aaaaaaaaaaaaaaaa/A.csproj");
     assert.strictEqual(last.projectLabel, "A.csproj");
     assert.strictEqual((last as { executionId?: string }).executionId, undefined);
+
+    const timed = mapHistoryEntry({
+      ...base,
+      intervals: [{ kind: "test-process", status: "measured", durationMs: 12 }],
+      unattributedMs: 3,
+    });
+    assert.strictEqual((timed as { intervals?: unknown }).intervals, undefined);
+    assert.strictEqual((timed as { unattributedMs?: unknown }).unattributedMs, undefined);
   });
 
   it("toAbsolutePath resolves relative trx paths", () => {

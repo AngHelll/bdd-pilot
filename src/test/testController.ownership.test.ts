@@ -8,7 +8,7 @@ import type * as vscode from "vscode";
 import { DEFAULT_SETTINGS } from "../core/config/types";
 import type { PostRunFeedbackRequest } from "../core/feedback/postRunFeedback";
 import type { DomainGroup, FeatureInfo, ScenarioInfo } from "../core/gherkin/model";
-import { resetTraceState, startTraceSession } from "../core/observability/lifecycleTrace";
+import { isTraceEnabled, resetTraceState, startTraceSession } from "../core/observability/lifecycleTrace";
 import type { LiveProgressState } from "../core/runner/liveProgress";
 import {
   abortOwnedRun,
@@ -257,5 +257,16 @@ describe("Test Explorer runHandler — run ownership (Hardening 002)", { concurr
     assert.strictEqual(h.feedback[0].canceled, true);
     assert.strictEqual(h.state.activeRun, undefined);
     assert.strictEqual(events.filter((e) => e.event === "run.stale.skipped").length, 0);
+  });
+
+  it("sends one not-applicable list-tests interval and does not measure a discovery", async () => {
+    resetTraceState();
+    assert.strictEqual(isTraceEnabled(), false);
+    const h = createHarness();
+    const { run } = await h.start();
+    assert.deepStrictEqual(h.executions[0]?.timing?.listTests, [
+      { kind: "list-tests", status: "not-applicable" },
+    ]);
+    await settle(h, run, { ...canceledResult, canceled: false, exitCode: 0 });
   });
 });

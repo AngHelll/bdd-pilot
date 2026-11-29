@@ -8,7 +8,7 @@ import type * as vscode from "vscode";
 import type { createRunExecutor as CreateRunExecutor, RunExecutionDeps } from "../activation/runExecution";
 import type { PostRunFeedbackRequest } from "../core/feedback/postRunFeedback";
 import type { DomainGroup, FeatureInfo, ScenarioInfo } from "../core/gherkin/model";
-import { resetTraceState, startTraceSession } from "../core/observability/lifecycleTrace";
+import { isTraceEnabled, resetTraceState, startTraceSession } from "../core/observability/lifecycleTrace";
 import type { RunTarget } from "../core/runner/filterBuilder";
 import { PROGRESS_QUIET_AFTER_MS, type LiveProgressState, type TestCompletionEvent } from "../core/runner/liveProgress";
 import {
@@ -84,7 +84,7 @@ interface Harness {
   run: (target?: RunTarget) => Promise<void>;
 }
 
-function createHarness(): Harness {
+function createHarness(options?: { needsTheoryDiscovery?: boolean }): Harness {
   const feature = featureIn(tempDir);
   const domains: DomainGroup[] = [{ name: "Orders", features: [feature] }];
   const project = {
@@ -117,7 +117,7 @@ function createHarness(): Harness {
   const treeProvider = {
     getDomains: () => domains,
     getTagGroups: () => [],
-    needsTheoryDiscovery: () => false,
+    needsTheoryDiscovery: () => options?.needsTheoryDiscovery === true,
     clearResultsForRunScope: note("clearResultsForRunScope"),
     applyLiveResult: note("applyLiveResult"),
   };
@@ -140,7 +140,9 @@ function createHarness(): Harness {
     refreshUi: () => undefined,
     getProjectContext: () => project,
     selectProject: async () => true,
-    enrichTheoryRows: async () => undefined,
+    enrichTheoryRows: async () => {
+      harness.calls.push("enrichTheoryRows");
+    },
     applyRunSummaryToTree: note("applyRunSummaryToTree"),
     notifyPostRunFeedback: (request) => {
       harness.feedback.push(request);
@@ -407,6 +409,66 @@ describe("createRunExecutor — run ownership (Hardening 002/003)", { concurrenc
       assert.strictEqual(h.feedback[0].canceled, false);
       assert.strictEqual(h.state.activeRun, undefined);
       assert.strictEqual(events.filter((e) => e.event === "run.stale.skipped").length, 0);
+    });
+  });
+
+  describe("observed list-tests waits", () => {
+    it("records one measured wait for a filtered command and none for a direct list call", async () => {
+      resetTraceState();
+      assert.strictEqual(isTraceEnabled(), false);
+      let listed = 0;
+      listTestsModule.listDotnetTestsWithBudget = async () => {
+        listed += 1;
+        return ["OrdersFeature.PlaceOrder"];
+      };
+      const h = createHarness();
+      await h.run();
+      assert.strictEqual(listed, 1);
+      assert.strictEqual(h.executions.length, 1);
+      const waits = h.executions[0]?.timing?.listTests ?? [];
+      assert.strictEqual(waits.length, 1);
+      assert.strictEqual(waits[0]?.kind, "list-tests");
+      assert.strictEqual(waits[0]?.status, "measured");
+      assert.strictEqual(h.calls.includes("enrichTheoryRows"), false);
+
+      const untouched = { listTests: [] as const };
+      await listTestsModule.listDotnetTestsWithBudget();
+      assert.deepStrictEqual(untouched.listTests, []);
+    });
+
+    it("records not-applicable when the command does not await list-tests", async () => {
+      let listed = 0;
+      listTestsModule.listDotnetTestsWithBudget = async () => {
+        listed += 1;
+        return [];
+      };
+      const h = createHarness();
+      await h.run({ kind: "all" });
+      assert.strictEqual(listed, 0);
+      assert.deepStrictEqual(h.executions[0]?.timing?.listTests, [
+        { kind: "list-tests", status: "not-applicable" },
+      ]);
+    });
+
+    it("keeps two list-tests waits in await order", async () => {
+      const order: string[] = [];
+      listTestsModule.listDotnetTestsWithBudget = async () => {
+        order.push("probe");
+        return ["OrdersFeature.PlaceOrder"];
+      };
+      const h = createHarness({ needsTheoryDiscovery: true });
+      const feature = featureIn(tempDir);
+      h.calls.length = 0;
+      const original = h.run;
+      await original({ kind: "scenario", feature, scenario });
+      assert.deepStrictEqual(
+        h.calls.filter((name) => name === "enrichTheoryRows"),
+        ["enrichTheoryRows"],
+      );
+      assert.deepStrictEqual(order, ["probe"]);
+      const waits = h.executions[0]?.timing?.listTests ?? [];
+      assert.strictEqual(waits.length, 2);
+      assert.ok(waits.every((interval) => interval.status === "measured" && interval.kind === "list-tests"));
     });
   });
 });

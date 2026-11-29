@@ -3,6 +3,13 @@ import { loadStageEnv } from "../config/envFile";
 import { MODE_PROFILES, ParallelismMode, RunnerSettings, Stage } from "../config/types";
 import { DomainGroup } from "../gherkin/model";
 import { acceptedSummary, loadRunResults, UnifiedSummary } from "../results/resultLoader";
+import {
+  beginResultRead,
+  createInvocationTiming,
+  finishResultRead,
+  type InvocationTiming,
+  noteProcessObservation,
+} from "../results/observedTiming";
 import { ResultAcceptance } from "../results/resultAcceptance";
 import { ScenarioRunRecord } from "../results/runHistory";
 import { sanitize } from "../../security/sanitizer";
@@ -160,6 +167,8 @@ export interface ExecuteTestRunInput {
   onEffectiveCommand?: (dotnetPath: string, args: string[]) => void;
   /** Test seam. Production uses `runDotnetTest`. */
   runDotnetTest?: RunDotnetTestFn;
+  /** Invocation bag. Created here when the caller did not pass one. */
+  timing?: InvocationTiming;
 }
 
 export interface ExecuteTestRunResult {
@@ -185,6 +194,8 @@ export interface ExecuteTestRunResult {
    * `errorMessage` stays raw. Empty when no summary was loaded.
    */
   matchedScenarios: ScenarioRunRecord[];
+  /** Same bag the caller passed, with this run's process and read marks. */
+  timing: InvocationTiming;
 }
 
 /**
@@ -199,7 +210,9 @@ export async function executeTestRun(input: ExecuteTestRunInput): Promise<Execut
   });
   const loadedEnv = loadStageEnv(input.projectDir, input.stage);
   const trxFileName = createRunTrxFileName(input.executionId);
+  const timing = input.timing ?? createInvocationTiming();
   const startedAt = Date.now();
+  timing.bracketStart = performance.now();
   input.onRunStarted?.(startedAt);
   const progressParser = new LiveProgressParser(input.totalExpected);
   const dotnetReq = buildDotnetTestRequest({
@@ -239,6 +252,13 @@ export async function executeTestRun(input: ExecuteTestRunInput): Promise<Execut
     input.signal ?? new AbortController().signal,
   );
 
+  noteProcessObservation(timing, {
+    interval: result.processInterval,
+    spawnAt: result.processSpawnAt,
+    closeAt: result.processCloseAt,
+    closedAfterCancel: result.processClosedAfterCancel,
+  });
+  beginResultRead(timing);
   const acceptance = withResultContext(
     { operationId: operationIdFrom(input.signal), runStartedAt: startedAt },
     () => loadRunResults(input.projectDir, result.trxPath, { mode: "run", startedAt }),
@@ -248,6 +268,7 @@ export async function executeTestRun(input: ExecuteTestRunInput): Promise<Execut
   const matchedScenarios = summary
     ? matchScenarioRecords(input.targets, summary, input.domains ?? [])
     : [];
+  finishResultRead(timing);
   if (matchStarted) {
     trace("results.matched", {
       operationId: operationIdFrom(input.signal),
@@ -270,6 +291,7 @@ export async function executeTestRun(input: ExecuteTestRunInput): Promise<Execut
     outputBuffer,
     liveState: progressParser.getState(),
     matchedScenarios,
+    timing,
   };
 }
 

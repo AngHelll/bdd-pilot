@@ -25,6 +25,7 @@ import {
   PublicationRecord,
   storeEvidenceFromPublication,
 } from "../core/results/resultEvidence";
+import { createInvocationTiming, ensureListTestsRecorded } from "../core/results/observedTiming";
 import { PostRunFeedbackRequest } from "../core/feedback/postRunFeedback";
 import { writeRunTerminal } from "../activation/runTerminal";
 import { identityForExecutedTarget } from "../activation/projectIdentity";
@@ -418,7 +419,11 @@ export function createManagedController(deps: ControllerDeps): ManagedController
       clearDescriptionsForScope(scenarioItems, itemData, runningAll ? "all" : targets, deps.getDomains());
       evidenceToken = deps.outcomeStore.beginExclusiveWrite();
     }
-    const commitEvidence = (result: { publication?: PublicationRecord; canceled: boolean }): void => {
+    const commitEvidence = (result: {
+      publication?: PublicationRecord;
+      canceled: boolean;
+      historyEntry?: { id: string };
+    }): void => {
       if (evidenceToken === undefined) {
         return;
       }
@@ -431,6 +436,7 @@ export function createManagedController(deps: ControllerDeps): ManagedController
       deps.outcomeStore.commitExclusiveEvidence(
         token,
         storeEvidenceFromPublication(result.publication, result.canceled ? "canceled" : "completed"),
+        result.historyEntry?.id,
       );
     };
     const totalExpected = estimateTestCount(
@@ -487,6 +493,8 @@ export function createManagedController(deps: ControllerDeps): ManagedController
         run.appendOutput(chunk.replace(/\r?\n/g, "\r\n"));
       };
 
+      const timing = createInvocationTiming();
+      ensureListTestsRecorded(timing);
       const identity = identityForExecutedTarget(project.testTarget);
       const result = await deps.runService.runExecution({
         targets,
@@ -502,6 +510,7 @@ export function createManagedController(deps: ControllerDeps): ManagedController
         projectLabel: identity?.projectLabel,
         locale: deps.getLocale(),
         signal: signal.signal,
+        timing,
         totalExpected,
         bindingGate: deps.getBindingGate(),
         domains: deps.getDomains(),

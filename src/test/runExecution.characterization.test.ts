@@ -390,6 +390,10 @@ describe("RunService.runExecution characterization", { concurrency: false }, () 
     assert.strictEqual(scenario.outcome, "passed");
     assert.strictEqual(scenario.durationMs, 1250);
     assert.strictEqual(
+      entry.intervals?.find((item) => item.kind === "result-read")?.status,
+      "measured",
+    );
+    assert.strictEqual(
       scenarioHistoryKey(scenario.featurePath, scenario.scenarioLine, scenario.scenarioName),
       `${scenario.featurePath}::12::Place order`,
     );
@@ -988,6 +992,10 @@ describe("RunService.runExecution characterization", { concurrency: false }, () 
     assert.strictEqual(result.historyEntry?.total, 1);
     assert.deepStrictEqual(result.historyEntry?.scenarios, []);
     assert.strictEqual(result.historyEntry?.publication, "partial-live");
+    assert.strictEqual(
+      result.historyEntry?.intervals?.find((item) => item.kind === "result-read")?.status,
+      "measured",
+    );
     assert.strictEqual(result.historyEntry?.source, undefined);
     assert.strictEqual(result.publication?.publication, "partial-live");
     assert.strictEqual(runService.getLastRunSnapshot()?.publication, "partial-live");
@@ -1085,6 +1093,92 @@ describe("RunService.runExecution characterization", { concurrency: false }, () 
     const ids = runService.getHistory().map((entry) => entry.id);
     assert.strictEqual(new Set(ids).size, 2);
     assert.ok(ids.every((id) => /^e[0-9a-f]{16}$/.test(id)));
+  });
+
+  it("keeps a late debug finish on the bag captured for that invocation", async () => {
+    const { createInvocationTiming } = nodeRequire(
+      "../core/results/observedTiming",
+    ) as typeof import("../core/results/observedTiming");
+    const projectDir = createProject();
+    const target = scenarioTarget(projectDir);
+    const previousFolders = vscodeMock.workspace.workspaceFolders;
+    vscodeMock.workspace.workspaceFolders = [{ uri: { fsPath: projectDir } }];
+    const runService = service();
+    try {
+      const bagA = createInvocationTiming();
+      bagA.listTests.push({ kind: "list-tests", status: "measured", durationMs: 111 });
+      script = { mode: "complete", exitCode: 0, trxXml: passedPlaceOrderTrx() };
+      const started = await runService.runExecution(
+        executionRequest(projectDir, [target], { debug: true, timing: bagA }),
+      );
+      assert.strictEqual(started.debugStarted, true);
+      await new Promise((resolve) => setImmediate(resolve));
+      bagA.listTests[0] = { kind: "list-tests", status: "measured", durationMs: 999 };
+
+      const bagB = createInvocationTiming();
+      bagB.listTests.push({ kind: "list-tests", status: "measured", durationMs: 222 });
+      script = { mode: "complete", exitCode: 0, trxXml: passedPlaceOrderTrx() };
+      const other = await runService.runExecution(
+        executionRequest(projectDir, [target], { timing: bagB }),
+      );
+      const finished = runService.finishDebugSession();
+      const debugWaits = finished?.historyEntry?.intervals?.filter((item) => item.kind === "list-tests");
+      const commandWaits = other.historyEntry?.intervals?.filter((item) => item.kind === "list-tests");
+      assert.deepStrictEqual(debugWaits, [{ kind: "list-tests", status: "measured", durationMs: 111 }]);
+      assert.deepStrictEqual(commandWaits, [{ kind: "list-tests", status: "measured", durationMs: 222 }]);
+      assert.deepStrictEqual(
+        finished?.historyEntry?.intervals?.find((item) => item.kind === "test-process"),
+        { kind: "test-process", status: "not-applicable" },
+      );
+      assert.strictEqual(finished?.historyEntry?.unattributedMs, undefined);
+      assert.deepStrictEqual(
+        other.historyEntry?.intervals?.find((item) => item.kind === "test-process"),
+        { kind: "test-process", status: "not-observed" },
+      );
+      assert.notStrictEqual(finished?.historyEntry?.id, other.historyEntry?.id);
+    } finally {
+      vscodeMock.workspace.workspaceFolders = previousFolders;
+    }
+  });
+
+  it("reads persisted timing without rewriting the loaded objects", () => {
+    if (!RunServiceCtor) {
+      throw new Error("RunService host was not installed");
+    }
+    const source = [
+      {
+        id: "e0123456789abcdef",
+        timestamp: 1,
+        stage: "test",
+        mode: "parallel",
+        passed: 1,
+        failed: 0,
+        skipped: 0,
+        total: 1,
+        scenarios: [],
+        intervals: [
+          { kind: "list-tests", status: "measured", durationMs: 3 },
+          { kind: "list-tests", status: "measured", durationMs: 4 },
+          { kind: "test-process", status: "measured", durationMs: 1 },
+          { kind: "test-process", status: "not-observed" },
+          { kind: "result-read", status: "incomplete" },
+        ],
+        unattributedMs: 9,
+      },
+    ];
+    const before = JSON.stringify(source);
+    const loaded = new RunServiceCtor(() => source as never);
+    assert.strictEqual(JSON.stringify(source), before);
+    const read = loaded.getHistory()[0];
+    assert.strictEqual(read?.unattributedMs, undefined);
+    assert.deepStrictEqual(
+      read?.intervals?.filter((item) => item.kind === "list-tests").map((item) => item.status === "measured" && item.durationMs),
+      [3, 4],
+    );
+    assert.deepStrictEqual(
+      read?.intervals?.map((item) => item.kind),
+      ["list-tests", "list-tests", "result-read"],
+    );
   });
 });
 

@@ -34,6 +34,8 @@ export interface DashboardContext {
   running?: boolean;
   activeProjectKey?: string;
   activeProjectLabel?: string;
+  /** Run that painted the visible evidence. Absent when that association is not secure. */
+  paintedExecutionId?: string;
 }
 
 export class DashboardPanel {

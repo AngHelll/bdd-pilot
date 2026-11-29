@@ -478,8 +478,8 @@ export class TestTreeProvider implements vscode.TreeDataProvider<TreeNode> {
     return this.outcomeStore.beginExclusiveWrite();
   }
 
-  commitOutcomeEvidence(token: number, evidence: StoreEvidence): boolean {
-    return this.outcomeStore.commitExclusiveEvidence(token, evidence);
+  commitOutcomeEvidence(token: number, evidence: StoreEvidence, executionId?: string): boolean {
+    return this.outcomeStore.commitExclusiveEvidence(token, evidence, executionId);
   }
 
   abandonOutcomeEvidence(token: number): void {

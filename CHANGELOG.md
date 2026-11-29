@@ -6,6 +6,14 @@ Versioning: [Semver](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.81.0] — 2026-11-29
+
+### Added
+- **Observed timing** — A saved run can show the waits before the test process, the test process from the moment it was observed to start until it closed, and the time spent reading the results. The dashboard hero names the longest finished observation when it belongs to the run on screen. Open a history row to see each time as a label and a value, and open the notes for how those clocks differ. A debug session includes time spent paused. Runs saved before this version stay as they were. These times are separate observations. They are not a split of the recorded duration.
+
+### Changed
+- **Public run API** — `apiVersion` stays 1. The observed times are not fields of `getLastRun()`, `getRunHistory()`, or the completion events.
+
 ## [1.80.0] — 2026-11-28
 
 ### Added

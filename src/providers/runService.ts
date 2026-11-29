@@ -29,6 +29,14 @@ import {
   historyPublicationFields,
   PublicationRecord,
 } from "../core/results/resultEvidence";
+import {
+  beginResultRead,
+  copyInvocationTiming,
+  finishResultRead,
+  type InvocationTiming,
+  sanitizePersistedTiming,
+  sealObservedTiming,
+} from "../core/results/observedTiming";
 import { acceptedSummary, loadRunResults, UnifiedSummary } from "../core/results/resultLoader";
 import { createExecutionId } from "../core/runner/executionIdentity";
 import {
@@ -135,6 +143,8 @@ export interface RunRequest {
   domains?: DomainGroup[];
   /** Analyzer options (extended rules, locale). */
   analyzeOptions?: AnalyzeDotnetOutputOptions;
+  /** Local invocation bag. Copied into the history entry at seal time. */
+  timing?: InvocationTiming;
 }
 
 export interface RunServiceResult {
@@ -176,6 +186,7 @@ interface InvocationFacts {
   startedAt: number;
   executionId: string;
   publication?: PublicationRecord;
+  timing?: InvocationTiming;
 }
 
 interface PendingDebugSession {
@@ -186,6 +197,7 @@ interface PendingDebugSession {
   /** Captured before `dotnet test`. Acceptance reads this, not `RunService.runStartedAt`. */
   startedAt: number;
   executionId: string;
+  timing: InvocationTiming;
 }
 
 export class RunService {
@@ -213,7 +225,7 @@ export class RunService {
 
   constructor(loadPersisted?: () => RunHistoryEntry[]) {
     if (loadPersisted) {
-      this.history = loadPersisted();
+      this.history = loadPersisted().map((entry) => sanitizePersistedTiming(entry));
     }
   }
 
@@ -346,6 +358,7 @@ export class RunService {
       onEffectiveCommand: (dotnetPath, args) => {
         this.rememberEffectiveCommand(dotnetPath, args, "run");
       },
+      timing: req.timing,
     });
 
     const processResult = {
@@ -359,7 +372,12 @@ export class RunService {
       canceled: executed.canceled,
       liveCompleted: executed.liveState.completed,
     });
-    const facts: InvocationFacts = { startedAt: executed.startedAt, executionId, publication };
+    const facts: InvocationFacts = {
+      startedAt: executed.startedAt,
+      executionId,
+      publication,
+      timing: executed.timing,
+    };
     const historyEntry = executed.canceled
       ? this.recordCanceledHistory(
           req,
@@ -429,6 +447,8 @@ export class RunService {
       return undefined;
     }
 
+    const timing = pending.timing;
+    beginResultRead(timing);
     const acceptance = loadRunResults(pending.req.projectDir, pending.trxPath, {
       mode: "run",
       startedAt: pending.startedAt,
@@ -439,10 +459,14 @@ export class RunService {
       canceled: pending.controller.signal.aborted,
       liveCompleted: 0,
     });
+    const matchedScenarios =
+      summary && summary.total > 0 ? this.buildScenarioRecords(pending.req, summary) : [];
+    finishResultRead(timing);
     const facts: InvocationFacts = {
       startedAt: pending.startedAt,
       executionId: pending.executionId,
       publication,
+      timing,
     };
     const completionKind = classifyRunCompletion({
       exitCode: summary && summary.total > 0 ? 0 : 1,
@@ -459,7 +483,7 @@ export class RunService {
         pending.filter,
         summary,
         absoluteTrxPath,
-        this.buildScenarioRecords(pending.req, summary),
+        matchedScenarios,
         facts,
       );
       if (historyEntry) {
@@ -583,6 +607,9 @@ export class RunService {
     const trxFileName = createDebugTrxFileName(executionId);
     const trxPath = resolveTrxPath(req.projectDir, "TestResults", trxFileName);
     const startedAt = Date.now();
+    const timing = copyInvocationTiming(req.timing);
+    timing.bracketStart = performance.now();
+    timing.processStatus = "not-applicable";
     this.runStartedAt = startedAt;
 
     const { dotnetReq } = this.buildDotnetRunRequest(req, filter, trxFileName, {
@@ -606,7 +633,15 @@ export class RunService {
         source: "debug",
       });
     }
-    const pending: PendingDebugSession = { trxPath, req, filter, controller, startedAt, executionId };
+    const pending: PendingDebugSession = {
+      trxPath,
+      req,
+      filter,
+      controller,
+      startedAt,
+      executionId,
+      timing,
+    };
     this.pendingDebug = pending;
     this.debugActive = true;
 
@@ -725,9 +760,10 @@ export class RunService {
 
     this.updateFailedTargetsFromSummary(req, summary);
 
+    const clock = invocationClock();
     const entry: RunHistoryEntry = {
       id: facts.executionId,
-      timestamp: Date.now(),
+      timestamp: clock.finishedAt,
       stage: req.stage,
       mode: req.mode,
       scopeLabel: formatRunTargetScopeLabels(req.targets).join(" | "),
@@ -736,7 +772,8 @@ export class RunService {
       failed: summary.failed,
       skipped: summary.skipped,
       total: summary.total,
-      ...optionalDuration(facts?.startedAt),
+      ...optionalDuration(facts?.startedAt, clock.finishedAt),
+      ...sealedTimingFields(facts.timing, clock.bracketEnd),
       scenarios,
       status: "completed",
       runKind: resolveRunKind({ debug: req.debug, runKind: req.runKind }),
@@ -769,9 +806,10 @@ export class RunService {
     const skipped = hasSummary ? summary!.skipped : liveState.skipped;
     const total = hasSummary ? summary!.total : liveState.completed;
 
+    const clock = invocationClock();
     const entry: RunHistoryEntry = {
       id: facts.executionId,
-      timestamp: Date.now(),
+      timestamp: clock.finishedAt,
       stage: req.stage,
       mode: req.mode,
       scopeLabel: formatRunTargetScopeLabels(req.targets).join(" | "),
@@ -780,7 +818,8 @@ export class RunService {
       failed,
       skipped,
       total,
-      ...optionalDuration(facts?.startedAt),
+      ...optionalDuration(facts?.startedAt, clock.finishedAt),
+      ...sealedTimingFields(facts.timing, clock.bracketEnd),
       scenarios,
       status: "canceled",
       runKind: resolveRunKind({ debug: req.debug, runKind: req.runKind }),
@@ -1193,7 +1232,25 @@ function toAbsoluteTrxPath(trxPath: string | undefined): string | undefined {
   return path.isAbsolute(trxPath) ? trxPath : path.resolve(trxPath);
 }
 
-function optionalDuration(startedAt: number | undefined): { durationMs?: number } {
-  const durationMs = durationFromInvocation(Date.now(), startedAt);
+function invocationClock(): { finishedAt: number; bracketEnd: number } {
+  return { finishedAt: Date.now(), bracketEnd: performance.now() };
+}
+
+function sealedTimingFields(
+  timing: InvocationTiming | undefined,
+  bracketEnd: number,
+): Pick<RunHistoryEntry, "intervals" | "unattributedMs"> {
+  if (!timing) {
+    return {};
+  }
+  const sealed = sealObservedTiming(timing, bracketEnd);
+  return {
+    ...(sealed.intervals ? { intervals: sealed.intervals } : {}),
+    ...(sealed.unattributedMs !== undefined ? { unattributedMs: sealed.unattributedMs } : {}),
+  };
+}
+
+function optionalDuration(startedAt: number | undefined, finishedAt: number): { durationMs?: number } {
+  const durationMs = durationFromInvocation(finishedAt, startedAt);
   return durationMs === undefined ? {} : { durationMs };
 }

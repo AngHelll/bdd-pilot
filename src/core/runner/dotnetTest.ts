@@ -1,6 +1,7 @@
 import { spawn } from "child_process";
 import * as path from "path";
 import { ModeProfile, Stage } from "../config/types";
+import { ObservedInterval, watchChildProcess } from "../results/observedTiming";
 import {
   noteProcessExit,
   noteProcessStart,
@@ -64,6 +65,30 @@ export interface RunResult {
   trxPath: string;
   /** True when abort escalated to SIGKILL / taskkill /F or the close never arrived. */
   forced?: boolean;
+  /** Spawn event to close. Missing when this result was produced by a test double. */
+  processInterval?: ObservedInterval;
+  processSpawnAt?: number;
+  processCloseAt?: number;
+  /** True only when close ran after the invocation signal was already aborted. */
+  processClosedAfterCancel?: boolean;
+}
+
+export interface ObservedChild {
+  pid?: number;
+  stdout: { on(event: "data", listener: (chunk: Buffer) => void): void } | null;
+  stderr: { on(event: "data", listener: (chunk: Buffer) => void): void } | null;
+  on(event: "spawn", listener: () => void): void;
+  on(event: "error", listener: (err: Error) => void): void;
+  on(event: "close", listener: (code: number | null, signal: NodeJS.Signals | null) => void): void;
+}
+
+export interface DotnetTestDeps {
+  spawn?: (
+    command: string,
+    args: readonly string[],
+    options: { cwd?: string; env?: NodeJS.ProcessEnv; detached?: boolean },
+  ) => ObservedChild;
+  now?: () => number;
 }
 
 export interface RunCallbacks {
@@ -197,10 +222,12 @@ export function runDotnetTest(
   callbacks: RunCallbacks,
   signal: AbortSignal,
   argsOptions: BuildArgsOptions = {},
+  deps?: DotnetTestDeps,
 ): Promise<RunResult> {
   const args = buildArgs(req, argsOptions);
   const env = buildEnv(process.env, req.stage, req.extraEnv);
   const trxPath = resolveTrxPath(req);
+  const now = deps?.now ?? (() => performance.now());
 
   callbacks.onStart?.(`${req.dotnetPath} ${args.join(" ")}`);
 
@@ -217,12 +244,26 @@ export function runDotnetTest(
       resolve(result);
     };
 
-    const child = spawn(req.dotnetPath, args, {
+    const spawnFn = deps?.spawn ?? ((command, commandArgs, options) => spawn(command, commandArgs, options));
+    const child = spawnFn(req.dotnetPath, args, {
       cwd: req.projectDir,
       env,
       detached: shouldDetachForProcessGroup(process.platform),
     });
     noteProcessStart(signal, { pid: child.pid, kind: "dotnet-test" });
+    const watch = watchChildProcess(child, signal, now);
+    const observed = (): Pick<
+      RunResult,
+      "processInterval" | "processSpawnAt" | "processCloseAt" | "processClosedAfterCancel"
+    > => {
+      const shot = watch.snapshot();
+      return {
+        processInterval: shot.interval,
+        processSpawnAt: shot.spawnAt,
+        processCloseAt: shot.closeAt,
+        processClosedAfterCancel: shot.closedAfterCancel,
+      };
+    };
 
     disposeWatchdog = startAbortKillWatchdog(
       () => child.pid,
@@ -232,8 +273,9 @@ export function runDotnetTest(
           forced = true;
         },
         onGiveUp: () => {
+          watch.markCloseUnobserved();
           noteProcessUnobserved(signal, "watchdog-gave-up");
-          settle({ exitCode: null, canceled: true, forced: true, trxPath });
+          settle({ exitCode: null, canceled: true, forced: true, trxPath, ...observed() });
         },
       },
     );
@@ -244,7 +286,7 @@ export function runDotnetTest(
     child.on("error", (err) => {
       if ((err as NodeJS.ErrnoException).name === "AbortError" || signal.aborted) {
         noteProcessUnobserved(signal, "spawn-aborted");
-        settle({ exitCode: null, canceled: true, forced, trxPath });
+        settle({ exitCode: null, canceled: true, forced, trxPath, ...observed() });
         return;
       }
       if (!settled) {
@@ -262,6 +304,7 @@ export function runDotnetTest(
         canceled: isCanceledOnClose(signal.aborted),
         forced,
         trxPath,
+        ...observed(),
       });
     });
   });
