@@ -1,7 +1,7 @@
 # BDD Pilot — Roadmap
 
 > Living document: what shipped, what is in progress, and what comes next.  
-> **Current release: v1.79.0** · **Marketplace: v1.79.0** · **Open VSX: v1.79.0** · **Next: Execution Identity 002** · **945 unit tests**  
+> **Current release: v1.80.0** · **Marketplace: v1.80.0** · **Open VSX: v1.80.0** · **Next: Execution Timeline 003** · **959 unit tests**  
 > **Host (2026-11-14):** VS Code ≥1.145.3 · Node 26.13.1 / 22.23.5 · .NET runtime 8.0.34 + SDK 8.0.428 (plan → .NET 10 LTS)
 
 ---
@@ -22,9 +22,9 @@ Samples ya en `net10.0` donde aplica; runners y máquinas de dogfood deben lleva
 
 | Status | Item |
 |--------|------|
-| ✅ Shipped (GitHub + Marketplace + Open VSX) | v0.1.0 → **v1.79.0** |
+| ✅ Shipped (GitHub + Marketplace + Open VSX) | v0.1.0 → **v1.80.0** |
 | 🔐 Ops | Host OK · **CI Node 22.23.5** aplicado · .NET samples 10.0.x — ver sección Host |
-| 🎯 Next | Execution Identity 002 — not started |
+| 🎯 Next | Execution Timeline 003 — not started |
 | 🎯 Ecosystem | Jarvis cross-ext ✅ |
 | 🏁 Goal | **v1.x** — ecosystem APIs (Run ✅ · gate ✅ · Jarvis Capa B ✅) · dotnet flags ✅ · MCP post-v1.0 |
 
@@ -229,7 +229,7 @@ Use before clicking **Publish** on Marketplace:
 #### Technical
 - [x] `npm run compile && npm run lint && npm run test:unit` pass in CI
 - [x] Sample BDD project smoke in CI (0.3.0-2)
-- [x] `engines.vscode` matches tested version *(dogfood v1.79.0; `^1.145.3`)*
+- [x] `engines.vscode` matches tested version *(dogfood v1.80.0; `^1.145.3`)*
 
 #### Post-publish
 - [x] Pin Marketplace version to tagged release *(v1.4.0 publish)*
@@ -258,6 +258,17 @@ Use before clicking **Publish** on Marketplace:
 ### Unreleased *(main branch)*
 
 _Nothing queued._
+
+### v1.80.0 — Execution identity ✅ shipped
+
+| Area | Change |
+|------|--------|
+| **Identity** | A run that designates a TRX gets one id, separate from the lifecycle trace. The id names the invocation. It does not prove who wrote the report |
+| **Context** | History stores the executed target and where the run was started. This project, All, and No project are separate. The hero and the tree tooltip stay on the active project |
+| **Restore** | Restore and Copy Failure Context follow the designated TRX of the active project. A TRX with no project association is not restored on its own |
+| **API** | `apiVersion` stays 1. Optional `projectKey`, `projectLabel`, and `origin` on new history entries. Optional `projectKey` and `projectLabel` on last run. No public execution id on last run |
+| **Tests** | 959 unit tests |
+| **Marketplace** | Published v1.80.0 (Marketplace + Open VSX) |
 
 ### v1.79.0 — Result evidence ✅ shipped
 
@@ -1400,4 +1411,4 @@ src/
 
 ---
 
-*Last updated: v1.79.0 result evidence published to Marketplace and Open VSX.*
+*Last updated: v1.80.0 execution identity published to Marketplace and Open VSX.*
