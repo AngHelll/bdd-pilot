@@ -2,8 +2,9 @@ import * as path from "path";
 import { DomainGroup } from "../core/gherkin/model";
 import { OutcomeRollup } from "../core/gherkin/outcomeRollup";
 import { collectScenarioOutcomeValues } from "../core/gherkin/testExplorerLabels";
+import { isEmitableProjectKey, isEmitableProjectLabel } from "../core/config/projectKey";
 import { publicationFromFields } from "../core/results/resultEvidence";
-import { RunHistoryEntry } from "../core/results/runHistory";
+import { isExecutionOrigin, RunHistoryEntry } from "../core/results/runHistory";
 import { SessionRunSnapshot } from "../core/results/sessionRunSnapshot";
 import { sanitize } from "../security/sanitizer";
 import { Diagnostic } from "../core/diagnostics/analyzer";
@@ -63,6 +64,15 @@ export function mapHistoryEntry(entry: RunHistoryEntry): PilotRunHistoryEntryDto
   if (entry.runKind) {
     dto.runKind = entry.runKind;
   }
+  if (entry.projectKey && isEmitableProjectKey(entry.projectKey)) {
+    dto.projectKey = entry.projectKey;
+  }
+  if (entry.projectLabel && isEmitableProjectLabel(entry.projectLabel)) {
+    dto.projectLabel = entry.projectLabel;
+  }
+  if (isExecutionOrigin(entry.origin)) {
+    dto.origin = entry.origin;
+  }
   const published = publicationFromFields(entry);
   if (published?.publication === "accepted") {
     dto.publication = "accepted";
@@ -103,6 +113,12 @@ export function mapLastRun(snapshot: SessionRunSnapshot): PilotLastRunDto {
   };
   if (snapshot.publication === "accepted" || snapshot.publication === "partial-live") {
     dto.publication = snapshot.publication;
+  }
+  if (snapshot.projectKey && isEmitableProjectKey(snapshot.projectKey)) {
+    dto.projectKey = snapshot.projectKey;
+  }
+  if (snapshot.projectLabel && isEmitableProjectLabel(snapshot.projectLabel)) {
+    dto.projectLabel = snapshot.projectLabel;
   }
   return dto;
 }

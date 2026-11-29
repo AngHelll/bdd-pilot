@@ -7,12 +7,12 @@ export function appendTrxLoggerArgs(
   args.push("--nologo", "--logger", `trx;LogFileName=${trxFileName}`, "--results-directory", resultsDir);
 }
 
-export function createRunTrxFileName(): string {
-  return `bdd-pilot-${Date.now()}.trx`;
+export function createRunTrxFileName(executionId: string): string {
+  return `bdd-pilot-${executionId}.trx`;
 }
 
-export function createDebugTrxFileName(): string {
-  return `bdd-pilot-debug-${Date.now()}.trx`;
+export function createDebugTrxFileName(executionId: string): string {
+  return `bdd-pilot-debug-${executionId}.trx`;
 }
 
 export function resolveTrxPath(projectDir: string, resultsDir: string, trxFileName: string): string {

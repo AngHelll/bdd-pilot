@@ -11,7 +11,8 @@ import {
   PublicationRecord,
   storeEvidenceFromPublication,
 } from "../core/results/resultEvidence";
-import { resolveRunKind, RunKind } from "../core/results/runHistory";
+import { resolveRunKind, ExecutionOrigin, RunKind } from "../core/results/runHistory";
+import { identityForExecutedTarget } from "./projectIdentity";
 import { RunTarget, buildCombinedFilter, selectionHasIndistinguishableOutlineRow } from "../core/runner/filterBuilder";
 import { formatRunCanceledLine } from "../core/runner/processTree";
 import {
@@ -100,7 +101,7 @@ export interface RunExecutionDeps {
 export function createRunExecutor(deps: RunExecutionDeps) {
   return async function executeRun(
     target: RunTarget | RunTarget[],
-    opts?: { debug?: boolean; rawFilter?: string; runKind?: RunKind },
+    opts?: { debug?: boolean; rawFilter?: string; runKind?: RunKind; origin?: ExecutionOrigin },
   ): Promise<void> {
     const operationId = isTraceEnabled() ? nextId(opts?.debug ? "dbg" : "r") : "";
     if (operationId) {
@@ -600,6 +601,7 @@ export function createRunExecutor(deps: RunExecutionDeps) {
             writeRunTerminal(chunk);
           };
 
+          const identity = identityForExecutedTarget(project.testTarget);
           const result = await deps.runService.runExecution({
             targets: runTargets,
             rawFilter: opts?.rawFilter,
@@ -610,6 +612,9 @@ export function createRunExecutor(deps: RunExecutionDeps) {
             testTarget: project.testTarget,
             debug: opts?.debug,
             runKind: sessionRunKind,
+            origin: opts?.origin,
+            projectKey: identity?.projectKey,
+            projectLabel: identity?.projectLabel,
             locale: runLocale,
             signal: controller.signal,
             totalExpected,

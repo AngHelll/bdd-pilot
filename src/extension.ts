@@ -34,6 +34,8 @@ import {
 import { createFeatureFileSync, theoryDiscoveryKeys } from "./core/gherkin/featureFileSync";
 import { createBuildOutputWatch } from "./activation/buildOutputWatch";
 import { registerFeatureCodeLens } from "./providers/codeLensProvider";
+import { identityForExecutedTarget } from "./activation/projectIdentity";
+import { latestKeyedEntry } from "./core/results/historyContext";
 import { DashboardContext, DashboardPanel } from "./providers/dashboardPanel";
 import { LocaleService } from "./providers/localeService";
 import { ProfileStore } from "./providers/profileStore";
@@ -185,7 +187,10 @@ export function activate(context: vscode.ExtensionContext): PilotRunApiV1 {
       storeNonEmpty: !outcomeStore.isEmpty(),
       storeEvidence: outcomeStore.evidence(),
       unrecordedFinish: runService.hasUnrecordedFinish(),
-      lastHistory: runService.getHistory().at(-1),
+      lastHistory: latestKeyedEntry(
+        runService.getHistory(),
+        identityForExecutedTarget(projectHub.getProjectContext()?.testTarget)?.projectKey,
+      ),
       rehydrateNotice,
       running,
       debugging: runService.isDebugActive() && !activeRun,
@@ -266,6 +271,8 @@ export function activate(context: vscode.ExtensionContext): PilotRunApiV1 {
         aiEnabled: readAiSettings().enabled,
       }),
       running: summary.running,
+      activeProjectKey: identityForExecutedTarget(projectHub.getProjectContext()?.testTarget)?.projectKey,
+      activeProjectLabel: identityForExecutedTarget(projectHub.getProjectContext()?.testTarget)?.projectLabel,
     };
   };
 

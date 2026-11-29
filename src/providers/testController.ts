@@ -27,6 +27,7 @@ import {
 } from "../core/results/resultEvidence";
 import { PostRunFeedbackRequest } from "../core/feedback/postRunFeedback";
 import { writeRunTerminal } from "../activation/runTerminal";
+import { identityForExecutedTarget } from "../activation/projectIdentity";
 import {
   findOutlineExampleMatchInFeature,
   matchesScenarioInFeature,
@@ -486,6 +487,7 @@ export function createManagedController(deps: ControllerDeps): ManagedController
         run.appendOutput(chunk.replace(/\r?\n/g, "\r\n"));
       };
 
+      const identity = identityForExecutedTarget(project.testTarget);
       const result = await deps.runService.runExecution({
         targets,
         stage: deps.getStage(),
@@ -495,6 +497,9 @@ export function createManagedController(deps: ControllerDeps): ManagedController
         testTarget: project.testTarget,
         debug,
         runKind: debug ? "debug" : "run",
+        origin: "testExplorer",
+        projectKey: identity?.projectKey,
+        projectLabel: identity?.projectLabel,
         locale: deps.getLocale(),
         signal: signal.signal,
         totalExpected,

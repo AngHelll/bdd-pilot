@@ -42,6 +42,8 @@ export interface LastRunSnapshot {
   trxSummary?: TrxSummary;
   /** Present when rebuilt from disk TRX after reload (Copy for AI provenance). */
   provenance?: "live" | "rehydrated-trx";
+  /** Executed-target key captured with the failure. Absent on older in-memory snapshots. */
+  projectKey?: string;
 }
 
 export interface BuildAiFailureContextOptions {

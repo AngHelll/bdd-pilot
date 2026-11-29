@@ -32,6 +32,8 @@ export interface DashboardContext {
   actions?: DashboardActionsViewModel;
   primaryDiagnostic?: Diagnostic;
   running?: boolean;
+  activeProjectKey?: string;
+  activeProjectLabel?: string;
 }
 
 export class DashboardPanel {
@@ -40,6 +42,8 @@ export class DashboardPanel {
   private lastContext: DashboardContext = {};
   private lastLocale: PilotLocale = "en";
   private historyFilter: DashboardHistoryFilter = { ...DEFAULT_DASHBOARD_HISTORY_FILTER };
+  private seenProjectKey: string | undefined;
+  private projectScopeReady = false;
   private documentReady = false;
   private webviewReady = false;
   private messageHandler?: (command: DashboardWebviewCommand) => void;
@@ -57,6 +61,7 @@ export class DashboardPanel {
     this.lastHistory = history;
     this.lastContext = context;
     this.lastLocale = locale;
+    this.syncProjectScope(context);
     if (isTraceEnabled()) {
       trace("presentation.dashboard.update", {
         visible: this.panel?.visible === true,
@@ -84,7 +89,7 @@ export class DashboardPanel {
       }
       const filter = parseDashboardHistoryFilterMessage(message);
       if (filter) {
-        this.historyFilter = filter;
+        this.historyFilter = this.withResolvedProjectScope(filter);
         this.paint();
         return;
       }
@@ -103,6 +108,8 @@ export class DashboardPanel {
       this.documentReady = false;
       this.webviewReady = false;
       this.historyFilter = { ...DEFAULT_DASHBOARD_HISTORY_FILTER };
+      this.projectScopeReady = false;
+      this.seenProjectKey = undefined;
     });
     this.paint();
   }
@@ -111,6 +118,7 @@ export class DashboardPanel {
     this.lastHistory = history;
     this.lastContext = context;
     this.lastLocale = locale;
+    this.syncProjectScope(context);
     if (isTraceEnabled()) {
       trace("presentation.dashboard.update", {
         visible: this.panel?.visible === true,
@@ -125,8 +133,34 @@ export class DashboardPanel {
     this.lastLocale = locale;
     if (context) {
       this.lastContext = context;
+      this.syncProjectScope(context);
     }
     this.paint();
+  }
+
+  private defaultProjectScope(): "active" | "all" {
+    return this.lastContext.activeProjectKey ? "active" : "all";
+  }
+
+  private syncProjectScope(context: DashboardContext): void {
+    const key = context.activeProjectKey;
+    if (this.projectScopeReady && key === this.seenProjectKey) {
+      return;
+    }
+    this.historyFilter = {
+      ...this.historyFilter,
+      projectScope: key ? "active" : "all",
+    };
+    this.seenProjectKey = key;
+    this.projectScopeReady = true;
+  }
+
+  private withResolvedProjectScope(filter: DashboardHistoryFilter): DashboardHistoryFilter {
+    const projectScope =
+      filter.projectScope === "active" || filter.projectScope === "all" || filter.projectScope === "unknown"
+        ? filter.projectScope
+        : this.defaultProjectScope();
+    return { ...filter, projectScope };
   }
 
   private paint(): void {

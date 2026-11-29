@@ -30,6 +30,7 @@ import {
   PublicationRecord,
 } from "../core/results/resultEvidence";
 import { acceptedSummary, loadRunResults, UnifiedSummary } from "../core/results/resultLoader";
+import { createExecutionId } from "../core/runner/executionIdentity";
 import {
   createDebugTrxFileName,
   resolveTrxPath,
@@ -64,6 +65,8 @@ import {
   stageRunFlagsDifferFromGlobal,
 } from "../core/runner/stageRunFlags";
 import {
+  ExecutionOrigin,
+  isExecutionOrigin,
   resolveRunKind,
   RunHistoryEntry,
   RunKind,
@@ -112,6 +115,11 @@ export interface RunRequest {
    * Do not infer `profile` from `rawFilter` alone (re-run failed also uses rawFilter).
    */
   runKind?: RunKind;
+  /** Entry point that still knew the caller. Omitted when the caller did not pass one. */
+  origin?: ExecutionOrigin;
+  /** Captured with the request. The finish does not recompute it. */
+  projectKey?: string;
+  projectLabel?: string;
   /** UI locale for confirmation dialogs. */
   locale: PilotLocale;
   signal?: AbortSignal;
@@ -166,6 +174,7 @@ const HISTORY_MAX = 50;
 
 interface InvocationFacts {
   startedAt: number;
+  executionId: string;
   publication?: PublicationRecord;
 }
 
@@ -176,6 +185,7 @@ interface PendingDebugSession {
   controller: AbortController;
   /** Captured before `dotnet test`. Acceptance reads this, not `RunService.runStartedAt`. */
   startedAt: number;
+  executionId: string;
 }
 
 export class RunService {
@@ -313,6 +323,7 @@ export class RunService {
       return this.runDebug(req, this.resolveDotnetFilter(req));
     }
 
+    const executionId = createExecutionId();
     const executed = await executeTestRun({
       targets: req.targets,
       rawFilter: req.rawFilter,
@@ -324,6 +335,7 @@ export class RunService {
       domains: req.domains,
       totalExpected: req.totalExpected,
       workspaceRoot: vscode.workspace.workspaceFolders?.[0]?.uri.fsPath,
+      executionId,
       signal: req.signal,
       onOutput: req.onOutput,
       onStart: req.onStart,
@@ -347,7 +359,7 @@ export class RunService {
       canceled: executed.canceled,
       liveCompleted: executed.liveState.completed,
     });
-    const facts: InvocationFacts = { startedAt: executed.startedAt, publication };
+    const facts: InvocationFacts = { startedAt: executed.startedAt, executionId, publication };
     const historyEntry = executed.canceled
       ? this.recordCanceledHistory(
           req,
@@ -427,7 +439,11 @@ export class RunService {
       canceled: pending.controller.signal.aborted,
       liveCompleted: 0,
     });
-    const facts: InvocationFacts = { startedAt: pending.startedAt, publication };
+    const facts: InvocationFacts = {
+      startedAt: pending.startedAt,
+      executionId: pending.executionId,
+      publication,
+    };
     const completionKind = classifyRunCompletion({
       exitCode: summary && summary.total > 0 ? 0 : 1,
       canceled: pending.controller.signal.aborted,
@@ -563,7 +579,8 @@ export class RunService {
       throw new Error("Open a workspace folder to debug tests.");
     }
 
-    const trxFileName = createDebugTrxFileName();
+    const executionId = createExecutionId();
+    const trxFileName = createDebugTrxFileName(executionId);
     const trxPath = resolveTrxPath(req.projectDir, "TestResults", trxFileName);
     const startedAt = Date.now();
     this.runStartedAt = startedAt;
@@ -584,11 +601,12 @@ export class RunService {
       });
       trace("debug.lock.acquire", {
         operationId: operationIdFrom(req.signal),
+        executionId,
         controllerId,
         source: "debug",
       });
     }
-    const pending: PendingDebugSession = { trxPath, req, filter, controller, startedAt };
+    const pending: PendingDebugSession = { trxPath, req, filter, controller, startedAt, executionId };
     this.pendingDebug = pending;
     this.debugActive = true;
 
@@ -673,6 +691,7 @@ export class RunService {
     }
     trace("history.updated", {
       operationId: operationIdFrom(req.signal),
+      executionId: entry.id,
       status: entry.status,
       total: entry.total,
       passed: entry.passed,
@@ -682,13 +701,23 @@ export class RunService {
     });
   }
 
+  private historyContextFields(
+    req: RunRequest,
+  ): Pick<RunHistoryEntry, "projectKey" | "projectLabel" | "origin"> {
+    return {
+      ...(req.projectKey ? { projectKey: req.projectKey } : {}),
+      ...(req.projectLabel ? { projectLabel: req.projectLabel } : {}),
+      ...(isExecutionOrigin(req.origin) ? { origin: req.origin } : {}),
+    };
+  }
+
   private recordHistory(
     req: RunRequest,
     filter: string | undefined,
     summary: UnifiedSummary | undefined,
     trxPath: string | undefined,
     scenarios: ScenarioRunRecord[],
-    facts?: InvocationFacts,
+    facts: InvocationFacts,
   ): RunHistoryEntry | undefined {
     if (!summary) {
       return undefined;
@@ -697,7 +726,7 @@ export class RunService {
     this.updateFailedTargetsFromSummary(req, summary);
 
     const entry: RunHistoryEntry = {
-      id: `run-${Date.now()}`,
+      id: facts.executionId,
       timestamp: Date.now(),
       stage: req.stage,
       mode: req.mode,
@@ -711,8 +740,9 @@ export class RunService {
       scenarios,
       status: "completed",
       runKind: resolveRunKind({ debug: req.debug, runKind: req.runKind }),
+      ...this.historyContextFields(req),
       trxPath,
-      ...historyPublicationFields(facts?.publication, facts?.startedAt),
+      ...historyPublicationFields(facts.publication, facts.startedAt),
     };
     this.history.push(entry);
     return entry;
@@ -725,7 +755,7 @@ export class RunService {
     liveState: LiveProgressState,
     trxPath: string | undefined,
     scenarioRecords: ScenarioRunRecord[],
-    facts?: InvocationFacts,
+    facts: InvocationFacts,
   ): RunHistoryEntry | undefined {
     const hasSummary = !!summary && summary.total > 0;
     const hasLive = liveState.completed > 0;
@@ -740,7 +770,7 @@ export class RunService {
     const total = hasSummary ? summary!.total : liveState.completed;
 
     const entry: RunHistoryEntry = {
-      id: `run-cancel-${Date.now()}`,
+      id: facts.executionId,
       timestamp: Date.now(),
       stage: req.stage,
       mode: req.mode,
@@ -754,8 +784,9 @@ export class RunService {
       scenarios,
       status: "canceled",
       runKind: resolveRunKind({ debug: req.debug, runKind: req.runKind }),
+      ...this.historyContextFields(req),
       trxPath,
-      ...historyPublicationFields(facts?.publication, facts?.startedAt),
+      ...historyPublicationFields(facts.publication, facts.startedAt),
     };
     this.history.push(entry);
     return entry;
@@ -872,6 +903,7 @@ export class RunService {
       projectDir: req.projectDir,
       testTarget: req.testTarget,
       exitCode: result.exitCode,
+      projectKey: req.projectKey,
       summary: {
         passed: summary.passed,
         failed: summary.failed,
@@ -963,6 +995,9 @@ export class RunService {
       testTarget: req.testTarget,
       exitCode: result.exitCode,
       status: result.canceled ? "canceled" : "completed",
+      executionId: facts?.executionId,
+      projectKey: req.projectKey,
+      projectLabel: req.projectLabel,
       summary: runSummary,
       failedScenarios,
       evidence,

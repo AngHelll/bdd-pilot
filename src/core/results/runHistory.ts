@@ -14,6 +14,21 @@ export type RunHistoryStatus = "completed" | "canceled";
 /** Session kind — independent of xUnit parallelism `mode`. */
 export type RunKind = "run" | "debug" | "profile";
 
+/** Entry point that still knew where the run was requested. Not a run kind. */
+export type ExecutionOrigin = "tree" | "codeLens" | "command" | "testExplorer" | "dashboard";
+
+const EXECUTION_ORIGINS: readonly ExecutionOrigin[] = [
+  "tree",
+  "codeLens",
+  "command",
+  "testExplorer",
+  "dashboard",
+];
+
+export function isExecutionOrigin(value: unknown): value is ExecutionOrigin {
+  return typeof value === "string" && (EXECUTION_ORIGINS as readonly string[]).includes(value);
+}
+
 export interface RunHistoryEntry {
   id: string;
   timestamp: number;
@@ -35,6 +50,15 @@ export interface RunHistoryEntry {
    * Distinct from `mode` (xUnit parallelism: debug/parallel/ci).
    */
   runKind?: RunKind;
+  /**
+   * Portable identity of the executed target. Omitted on legacy entries.
+   * Absence is unknown context, not the project that happens to be open.
+   */
+  projectKey?: string;
+  /** Basename of the executed target. Not an absolute path. */
+  projectLabel?: string;
+  /** Invocation that still knew the entry point. Omitted when it was not passed. */
+  origin?: ExecutionOrigin;
   /** Absolute path to the designated TRX, even when another artifact was accepted. */
   trxPath?: string;
   /** Omitted on legacy entries. `accepted` carries source; `partial-live` does not. */

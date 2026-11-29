@@ -24,7 +24,10 @@ import { RunService } from "../providers/runService";
 import { TestTreeProvider } from "../providers/testTreeProvider";
 import { ProjectContext } from "../providers/testController";
 import { readAiSettings, readOutcomeRehydrateSettings } from "./extensionSettings";
-import { selectEligiblePilotTrx } from "../core/results/pilotTrxDiscovery";
+import { findPilotTrxCandidates } from "../core/results/pilotTrxDiscovery";
+import { selectContextualTrx } from "../core/results/historyContext";
+import { identityForExecutedTarget } from "./projectIdentity";
+import { selectStoredFailureSnapshot } from "../core/diagnostics/failureSnapshotScope";
 import { SKIP_REASON_SNAPSHOT_KEY } from "./storageKeys";
 import { isTraceEnabled, trace } from "../core/observability/lifecycleTrace";
 
@@ -152,16 +155,19 @@ export function createRehydrateHandlers(deps: RehydrateDeps) {
       return;
     }
 
-    const lastHistory = deps.runService.getHistory().at(-1);
-    const historyTrx = lastHistory?.trxPath ? path.resolve(lastHistory.trxPath) : undefined;
-    const latest = selectEligiblePilotTrx(ctx.projectDir, {
+    const identity = identityForExecutedTarget(ctx.testTarget);
+    const matched = selectContextualTrx({
+      activeKey: identity?.projectKey,
+      history: deps.runService.getHistory(),
+      candidates: findPilotTrxCandidates(ctx.projectDir),
       maxAgeMs: rehydrate.maxAgeMs,
-      historyTrxAbsolutePath: historyTrx,
     });
-    if (!latest) {
+    if (!matched) {
       finish("no-trx");
       return;
     }
+    const latest = matched.candidate;
+    const lastHistory = matched.entry;
 
     const acceptance = loadRunResults(ctx.projectDir, latest.absolutePath, { mode: "restore" });
     const summary = acceptedSummary(acceptance);
@@ -210,7 +216,11 @@ export function createRehydrateHandlers(deps: RehydrateDeps) {
         history: historyMeta,
       });
       if (aiSnapshot) {
-        deps.runService.hydrateLastFailedRunSnapshot(aiSnapshot);
+        aiSnapshot.projectKey = identity?.projectKey;
+        const stored = deps.runService.getLastFailedRunSnapshot();
+        if (selectStoredFailureSnapshot(stored, identity?.projectKey).mayReplaceStored) {
+          deps.runService.hydrateLastFailedRunSnapshot(aiSnapshot);
+        }
       }
     }
 

@@ -1,5 +1,5 @@
 import { Diagnostic } from "../diagnostics/analyzer";
-import { PilotLocale, t } from "../i18n";
+import { MessageKey, PilotLocale, t } from "../i18n";
 import { canClearDashboardHistory, DashboardActionsViewModel } from "./dashboardActions";
 import { buildDashboardHistoryBars, renderDashboardHistoryChart } from "./dashboardChart";
 import {
@@ -27,7 +27,12 @@ import { formatDuration } from "./durationFormat";
 import { cucumberClockPhrase, evidencePhrase, projectResultEvidence } from "./resultEvidence";
 import { buildFlakyDashboardRows, FlakyDashboardRow } from "./flakyDashboard";
 import { RehydrateNotice } from "./rehydrateNotice";
-import { RunHistoryEntry, runKindBadgeKind } from "./runHistory";
+import {
+  isExternalProjectKey,
+  portableRelativeFromKey,
+} from "../config/projectKey";
+import { latestKeyedEntry, selectHistorySlice } from "./historyContext";
+import { ExecutionOrigin, isExecutionOrigin, RunHistoryEntry, runKindBadgeKind } from "./runHistory";
 import {
   DashboardTheme,
   dashboardLayoutCss,
@@ -44,6 +49,8 @@ export interface DashboardViewContext {
   actions?: DashboardActionsViewModel;
   primaryDiagnostic?: Diagnostic;
   running?: boolean;
+  activeProjectKey?: string;
+  activeProjectLabel?: string;
 }
 
 export interface DashboardViewInput {
@@ -102,14 +109,16 @@ export function dashboardApplyPayload(
   };
 }
 
-/** Totals use the full history. The table is the filtered history, newest first, capped at 20. */
+/** Totals follow the project scope. Stage, outcome, and run kind still filter only the table and chart. */
 export function buildDashboardRegions(input: DashboardViewInput): DashboardRegions {
   const { history, filter, locale, context } = input;
-  const filtered = filterRunHistory(history, filter);
+  const projectScope = resolvedProjectScope(filter.projectScope, context.activeProjectKey);
+  const universe = selectHistorySlice(history, context.activeProjectKey, projectScope);
+  const filtered = filterRunHistory(universe, filter);
   const recent = [...filtered].reverse().slice(0, 20);
-  const totals = computeDashboardTotals(history);
+  const totals = computeDashboardTotals(universe);
   const flaky = buildFlakyDashboardRows(history);
-  const stages = listHistoryStages(history);
+  const stages = listHistoryStages(universe);
 
   const rehydrateChip = context.rehydrateNotice
     ? `<p class="rehydrate-chip">${escapeHtml(
@@ -123,9 +132,13 @@ export function buildDashboardRegions(input: DashboardViewInput): DashboardRegio
           // Authored markup (<strong>) in the catalog string. Not user data.
           t(locale, "dashboard.emptyHint")
         }</p>`
-      : recent.length === 0
-        ? `<p class="hint">${escapeHtml(t(locale, "dashboard.filterNoMatches"))}</p>`
-        : recentRunsTable(recent, locale);
+      : universe.length === 0
+        ? `<p>${escapeHtml(t(locale, "dashboard.projectEmpty"))}</p><p class="hint">${escapeHtml(
+            t(locale, "dashboard.projectEmptyHint"),
+          )}</p>`
+        : recent.length === 0
+          ? `<p class="hint">${escapeHtml(t(locale, "dashboard.filterNoMatches"))}</p>`
+          : recentRunsTable(recent, locale);
 
   const flakySection =
     flaky.length === 0
@@ -155,8 +168,15 @@ export function buildDashboardRegions(input: DashboardViewInput): DashboardRegio
       ? ""
       : `<button type="button" class="action-btn action-btn--aside" data-command="clearHistory"${clearDisabled}>${escapeHtml(t(locale, "dashboard.clearHistory"))}</button>`;
   const latest = presentLatestRun(context.lastKnown);
-  const firstFailure = presentFirstStoredFailure(context.lastKnown, history.at(-1), locale);
-  const historyLine = presentHistoryTotalsLine(totals, locale);
+  const firstFailure = presentFirstStoredFailure(
+    context.lastKnown,
+    latestKeyedEntry(history, context.activeProjectKey),
+    locale,
+  );
+  const totalsText = presentHistoryTotalsLine(totals, locale);
+  const historyLine = totalsText
+    ? `${projectScopeLabel(projectScope, context.activeProjectLabel, locale)} · ${totalsText}`
+    : undefined;
 
   return {
     header: `<div class="dash-top">
@@ -173,11 +193,12 @@ ${firstFailure ? renderFirstStoredFailure(firstFailure, locale) : ""}
 ${historyLine ? `<p class="history-totals">${escapeHtml(historyLine)}</p>` : ""}
 ${chart}`,
     main: `<h2>${escapeHtml(t(locale, "dashboard.recentRuns"))}</h2>
-${renderHistoryFilterBar(stages, filter, locale)}
+${renderHistoryFilterBar(stages, filter, locale, history, context)}
 ${recentSection}`,
     rail: `${context.primaryDiagnostic ? renderPrimaryDiagnosticSection(context.primaryDiagnostic, locale) : ""}
 ${context.actions ? renderActionsSection(context.actions, locale) : ""}
 <h2>${escapeHtml(t(locale, "dashboard.flakyTitle"))}</h2>
+<p class="hint">${escapeHtml(t(locale, "dashboard.flakyScope"))}</p>
 ${flakySection}`,
   };
 }
@@ -220,10 +241,29 @@ function renderHistoryFilterBar(
   stages: string[],
   filter: DashboardHistoryFilter,
   locale: PilotLocale,
+  history: RunHistoryEntry[],
+  context: DashboardViewContext,
 ): string {
   const stageValue = filter.stage && filter.stage !== "all" ? filter.stage : "all";
   const outcome = filter.outcome ?? "all";
   const runKind = filter.runKind && filter.runKind !== "all" ? filter.runKind : "all";
+  const projectScope = resolvedProjectScope(filter.projectScope, context.activeProjectKey);
+  const activeCount = selectHistorySlice(history, context.activeProjectKey, "active").length;
+  const allCount = history.length;
+  const unknownCount = selectHistorySlice(history, context.activeProjectKey, "unknown").length;
+  const activeText = context.activeProjectLabel
+    ? `${t(locale, "dashboard.projectThis", { label: context.activeProjectLabel })} (${activeCount})`
+    : `${t(locale, "dashboard.projectThisBare")} (${activeCount})`;
+  const projectButtons = [
+    filterButton("projectScope", "active", activeText, projectScope === "active"),
+    filterButton("projectScope", "all", `${t(locale, "dashboard.projectAll")} (${allCount})`, projectScope === "all"),
+    filterButton(
+      "projectScope",
+      "unknown",
+      `${t(locale, "dashboard.projectUnknown")} (${unknownCount})`,
+      projectScope === "unknown",
+    ),
+  ].join("");
 
   const stageButtons = [
     filterButton("stage", "all", t(locale, "dashboard.filterAll"), stageValue === "all"),
@@ -245,6 +285,7 @@ function renderHistoryFilterBar(
   ].join("");
 
   return `<div class="filters" id="history-filters">
+  ${filterGroup("projectScope", t(locale, "dashboard.filterProject"), projectButtons)}
   ${filterGroup("stage", t(locale, "dashboard.filterStage"), stageButtons)}
   ${filterGroup("outcome", t(locale, "dashboard.filterOutcome"), outcomeButtons)}
   ${filterGroup("runKind", t(locale, "dashboard.filterRunKind"), runKindButtons)}
@@ -449,6 +490,22 @@ function renderRunEvidence(entry: RunHistoryEntry, locale: PilotLocale): string 
   if (code === "current-cucumber" || code === "canceled-with-cucumber") {
     lines.push(cucumberClockPhrase(locale));
   }
+  if (entry.projectLabel) {
+    lines.push(t(locale, "evidence.detailProject", { label: entry.projectLabel }));
+  }
+  if (entry.projectKey && isExternalProjectKey(entry.projectKey)) {
+    lines.push(t(locale, "evidence.detailExternal"));
+  } else if (entry.projectKey && portableRelativeFromKey(entry.projectKey) === ".") {
+    lines.push(t(locale, "evidence.detailRoot"));
+  } else if (entry.projectKey) {
+    const relative = portableRelativeFromKey(entry.projectKey);
+    if (relative) {
+      lines.push(relative);
+    }
+  }
+  if (isExecutionOrigin(entry.origin)) {
+    lines.push(t(locale, originMessageKey(entry.origin)));
+  }
   const body = lines.map((line) => `<p class="hint">${escapeHtml(line)}</p>`).join("");
   return `<details class="run-evidence"><summary class="badge">${escapeHtml(phrase)}</summary>${body}</details>`;
 }
@@ -484,7 +541,7 @@ function renderDashboardScript(nonce: string): string {
     (function() {
       const vscode = acquireVsCodeApi();
       function readFilters(overrideName, overrideValue) {
-        var picked = { stage: "all", outcome: "all", runKind: "all" };
+        var picked = { stage: "all", outcome: "all", runKind: "all", projectScope: "active" };
         document.querySelectorAll("#history-filters button[data-filter][aria-pressed='true']").forEach(function(node) {
           picked[node.getAttribute("data-filter")] = node.getAttribute("data-value");
         });
@@ -493,7 +550,8 @@ function renderDashboardScript(nonce: string): string {
           type: "filterHistory",
           stage: picked.stage || "all",
           outcome: picked.outcome || "all",
-          runKind: picked.runKind || "all"
+          runKind: picked.runKind || "all",
+          projectScope: picked.projectScope || "active"
         };
       }
       var activeTab = "runs";
@@ -523,7 +581,7 @@ function renderDashboardScript(nonce: string): string {
           return;
         }
         if (btn.id === "reset-history-filters") {
-          vscode.postMessage({ type: "filterHistory", stage: "all", outcome: "all", runKind: "all" });
+          vscode.postMessage({ type: "filterHistory", stage: "all", outcome: "all", runKind: "all", projectScope: "default" });
           return;
         }
         var filterName = btn.getAttribute("data-filter");
@@ -564,6 +622,47 @@ function renderDashboardScript(nonce: string): string {
       vscode.postMessage({ type: "ready" });
     })();
   </script>`;
+}
+
+function resolvedProjectScope(
+  scope: DashboardHistoryFilter["projectScope"],
+  activeKey: string | undefined,
+): "active" | "all" | "unknown" {
+  if (scope === "active" || scope === "all" || scope === "unknown") {
+    return scope;
+  }
+  return activeKey ? "active" : "all";
+}
+
+function projectScopeLabel(
+  scope: "active" | "all" | "unknown",
+  label: string | undefined,
+  locale: PilotLocale,
+): string {
+  if (scope === "all") {
+    return t(locale, "dashboard.totalsScopeAll");
+  }
+  if (scope === "unknown") {
+    return t(locale, "dashboard.totalsScopeUnknown");
+  }
+  return label
+    ? t(locale, "dashboard.totalsScopeThis", { label })
+    : t(locale, "dashboard.totalsScopeThisBare");
+}
+
+function originMessageKey(origin: ExecutionOrigin): MessageKey {
+  switch (origin) {
+    case "tree":
+      return "evidence.originTree";
+    case "codeLens":
+      return "evidence.originCodeLens";
+    case "command":
+      return "evidence.originCommand";
+    case "testExplorer":
+      return "evidence.originTestExplorer";
+    case "dashboard":
+      return "evidence.originDashboard";
+  }
 }
 
 function escapeAttr(value: string): string {

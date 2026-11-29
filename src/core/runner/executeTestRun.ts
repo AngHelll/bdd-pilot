@@ -145,6 +145,8 @@ export interface ExecuteTestRunInput {
   domains?: DomainGroup[];
   totalExpected?: number;
   workspaceRoot?: string;
+  /** Minted by RunService. This function does not create another id. */
+  executionId: string;
   signal?: AbortSignal;
   onOutput?: (chunk: string) => void;
   onStart?: (command: string) => void;
@@ -196,7 +198,7 @@ export async function executeTestRun(input: ExecuteTestRunInput): Promise<Execut
     filterMapping: input.settings.filterMapping,
   });
   const loadedEnv = loadStageEnv(input.projectDir, input.stage);
-  const trxFileName = createRunTrxFileName();
+  const trxFileName = createRunTrxFileName(input.executionId);
   const startedAt = Date.now();
   input.onRunStarted?.(startedAt);
   const progressParser = new LiveProgressParser(input.totalExpected);
@@ -249,6 +251,7 @@ export async function executeTestRun(input: ExecuteTestRunInput): Promise<Execut
   if (matchStarted) {
     trace("results.matched", {
       operationId: operationIdFrom(input.signal),
+      executionId: input.executionId,
       durationMs: Math.round(performance.now() - matchStarted),
       matched: matchedScenarios.length,
       total: summary?.total ?? 0,

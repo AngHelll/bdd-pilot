@@ -39,6 +39,10 @@ export interface SessionRunSnapshot {
   trxPath?: string;
   /** Omitted when this finish did not publish. `partial-live` has no summary source. */
   publication?: "accepted" | "partial-live";
+  /** Internal correlation with the history entry. Not copied to the public last-run DTO. */
+  executionId?: string;
+  projectKey?: string;
+  projectLabel?: string;
 }
 
 export function buildSessionRunSnapshot(params: {
@@ -56,6 +60,9 @@ export function buildSessionRunSnapshot(params: {
   evidence: SessionEvidence[];
   trxPath?: string;
   publication?: "accepted" | "partial-live";
+  executionId?: string;
+  projectKey?: string;
+  projectLabel?: string;
   outputBuffer: string;
   analyzeOptions?: AnalyzeDotnetOutputOptions;
 }): SessionRunSnapshot {
@@ -87,6 +94,9 @@ export function buildSessionRunSnapshot(params: {
     evidence: params.evidence.map((e) => ({ kind: e.kind, path: e.path })),
     trxPath: params.trxPath,
     ...(params.publication ? { publication: params.publication } : {}),
+    ...(params.executionId ? { executionId: params.executionId } : {}),
+    ...(params.projectKey ? { projectKey: params.projectKey } : {}),
+    ...(params.projectLabel ? { projectLabel: params.projectLabel } : {}),
   };
 }
 

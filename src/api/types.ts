@@ -32,6 +32,15 @@ export interface PilotRunHistoryEntryDto {
   scenarios: PilotScenarioRunRecordDto[];
   trxPath?: string;
   /**
+   * Portable identity of the executed target. Omitted when the producer did not store one.
+   * Absence does not mean the project that is open now.
+   */
+  projectKey?: string;
+  /** Basename of the executed target. Not an absolute path. */
+  projectLabel?: string;
+  /** Entry point captured at the request. Omitted when it was not known. */
+  origin?: "tree" | "codeLens" | "command" | "testExplorer" | "dashboard";
+  /**
    * How this entry was published. Omitted on legacy entries.
    * `source` is present only when `publication` is `accepted`.
    */
@@ -83,6 +92,9 @@ export interface PilotLastRunDto {
   trxPath?: string;
   /** Omitted when the finish did not publish. Summary `source` stays on `summary`. */
   publication?: "accepted" | "partial-live";
+  /** Same key as history. Omitted on finishes that did not capture one. */
+  projectKey?: string;
+  projectLabel?: string;
 }
 
 export interface PilotOutcomeRollupDto {

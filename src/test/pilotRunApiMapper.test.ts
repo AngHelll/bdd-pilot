@@ -276,6 +276,65 @@ describe("pilotRunApiMapper", () => {
     assert.deepStrictEqual(second.scopeLabels, ["all tests"]);
   });
 
+  it("emits project context only when the key and label are portable", () => {
+    const base: RunHistoryEntry = {
+      id: "e0123456789abcdef",
+      timestamp: 9,
+      stage: "test",
+      mode: "parallel",
+      passed: 1,
+      failed: 0,
+      skipped: 0,
+      total: 1,
+      scenarios: [],
+    };
+    const legacy = mapHistoryEntry(base);
+    assert.strictEqual(legacy.projectKey, undefined);
+    assert.strictEqual(legacy.projectLabel, undefined);
+    assert.strictEqual(legacy.origin, undefined);
+
+    const emitted = mapHistoryEntry({
+      ...base,
+      projectKey: "aaaaaaaaaaaaaaaa/src/A.csproj",
+      projectLabel: "A.csproj",
+      origin: "testExplorer",
+    });
+    assert.strictEqual(emitted.projectKey, "aaaaaaaaaaaaaaaa/src/A.csproj");
+    assert.strictEqual(emitted.projectLabel, "A.csproj");
+    assert.strictEqual(emitted.origin, "testExplorer");
+
+    const rejected = mapHistoryEntry({
+      ...base,
+      projectKey: "/abs/A.csproj",
+      projectLabel: "dir/A.csproj",
+      origin: "mcp" as RunHistoryEntry["origin"],
+    });
+    assert.strictEqual(rejected.projectKey, undefined);
+    assert.strictEqual(rejected.projectLabel, undefined);
+    assert.strictEqual(rejected.origin, undefined);
+
+    const snapshot = buildSessionRunSnapshot({
+      timestamp: 9,
+      stage: "test",
+      mode: "parallel",
+      scopeLabels: ["all tests"],
+      projectDir: "/proj",
+      exitCode: 0,
+      status: "completed",
+      summary: { passed: 1, failed: 0, skipped: 0, total: 1 },
+      failedScenarios: [],
+      evidence: [],
+      outputBuffer: "",
+      executionId: "e0123456789abcdef",
+      projectKey: "aaaaaaaaaaaaaaaa/A.csproj",
+      projectLabel: "A.csproj",
+    });
+    const last = mapLastRun(snapshot);
+    assert.strictEqual(last.projectKey, "aaaaaaaaaaaaaaaa/A.csproj");
+    assert.strictEqual(last.projectLabel, "A.csproj");
+    assert.strictEqual((last as { executionId?: string }).executionId, undefined);
+  });
+
   it("toAbsolutePath resolves relative trx paths", () => {
     assert.strictEqual(
       toAbsolutePath("TestResults/a.trx", "/proj"),

@@ -16,7 +16,10 @@ describe("trxArgs", () => {
   });
 
   it("createDebugTrxFileName uses debug prefix", () => {
-    assert.match(createDebugTrxFileName(), /^bdd-pilot-debug-\d+\.trx$/);
+    assert.match(
+      createDebugTrxFileName("e0123456789abcdef"),
+      /^bdd-pilot-debug-e0123456789abcdef\.trx$/,
+    );
   });
 
   it("resolveTrxPath joins project dir and results dir", () => {

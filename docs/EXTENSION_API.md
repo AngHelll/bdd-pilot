@@ -60,13 +60,17 @@ Per-run metadata: `stage`, `mode` (xUnit parallelism), optional `runKind` (`run`
 
 Optional `publication` (`accepted` | `partial-live`) and, only when `publication` is `accepted`, optional `source` (`trx` | `merged` | `cucumber`). Omitted on legacy entries and when the stored fields are incomplete or contradictory. `partial-live` means counts came from output captured before an accepted report; it does not carry `source`. `trxPath` stays the designated results path and may differ from the accepted artifact.
 
-Primary source for flaky/runtime trends across passes and failures.
+Optional `projectKey`, `projectLabel`, and `origin` (`tree` | `codeLens` | `command` | `testExplorer` | `dashboard`). `projectKey` is a portable identity of the executed target (`16` hex, `/`, and a relative path, or `external:` plus `16` hex). It is not an absolute path. `projectLabel` is the target basename. Absence means the producer did not store a context. Do not infer the open project from a missing key, from `trxPath`, or from the id prefix. `origin` is the entry point that still knew the caller. It is not a run kind. An unknown origin is omitted.
 
-`runKind`, `publication`, and `source` are **additive** (optional on the wire) since extension 1.79.0. `apiVersion` stays `1`. Consumers may ignore unknown fields. Older history entries omit `publication` and `source`.
+`id` stays an opaque string. New entries use `e` plus 16 lowercase hex (`e0123456789abcdef`). Entries already saved keep `run-<digits>` and `run-cancel-<digits>`. Neither form is parsed. `status` is still what marks a canceled run. The id names the invocation that designated the TRX. It does not sign the file bytes, and a collision is possible though unlikely. A new id has no `/`, so a consumer that builds `pilot-api://` plus the id when `trxPath` is missing keeps a valid URI. Old ids are unchanged, so a synthetic path already stored is not reinterpreted. The field remaining a `string` does not by itself mean the new shape and the old shape describe the same kind of value.
+
+Primary source for flaky/runtime trends across passes and failures. Those trends stay global: they are not filtered by `projectKey`.
+
+`runKind`, `publication`, and `source` are **additive** (optional on the wire) since extension 1.79.0. `projectKey`, `projectLabel`, and `origin` are additive since extension 1.80.0, on the same `apiVersion` `1`. Consumers may ignore unknown fields. Older history entries omit `publication`, `source`, `projectKey`, `projectLabel`, and `origin`. Pilot does not assign an entry that lacks `projectKey` to the project that is open, and it does not restore a TRX that has no project association.
 
 ### Last run (`PilotLastRunDto`)
 
-Session snapshot after each run: summary, `failedScenarios`, cached `diagnostics` (from analyzer, not raw log), `evidence` paths, `exitCode`, `status`. Optional `publication` (`accepted` | `partial-live`). The accepted artifact's `source` stays on `summary.source` and is omitted for `partial-live`.
+Session snapshot after each run: summary, `failedScenarios`, cached `diagnostics` (from analyzer, not raw log), `evidence` paths, `exitCode`, `status`. Optional `publication` (`accepted` | `partial-live`). The accepted artifact's `source` stays on `summary.source` and is omitted for `partial-live`. Optional `projectKey` and `projectLabel` use the same rules as history. There is no public `executionId` and no `origin` on this DTO. `getLastRun()` remains the last session finish in the workspace, which can be a project other than the one open in the dashboard. When the finish captured a key, `projectKey` is how a consumer tells them apart. A missing key is unknown context.
 
 All-green runs return empty `failedScenarios` and `diagnostics` — metadata and summary still present.
 

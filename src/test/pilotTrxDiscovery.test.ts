@@ -14,6 +14,12 @@ describe("pilotTrxDiscovery", () => {
   it("isPilotTrxFileName accepts Pilot run and debug TRX names", () => {
     assert.strictEqual(isPilotTrxFileName("bdd-pilot-1710000000000.trx"), true);
     assert.strictEqual(isPilotTrxFileName("bdd-pilot-debug-1710000000000.trx"), true);
+    assert.strictEqual(isPilotTrxFileName("bdd-pilot-e0123456789abcdef.trx"), true);
+    assert.strictEqual(isPilotTrxFileName("bdd-pilot-debug-e0123456789abcdef.trx"), true);
+    assert.strictEqual(isPilotTrxFileName("bdd-pilot-e0123456789abcd.trx"), false);
+    assert.strictEqual(isPilotTrxFileName("bdd-pilot-..trx"), false);
+    assert.strictEqual(isPilotTrxFileName("bdd-pilot-last-failure.json"), false);
+    assert.strictEqual(isPilotTrxFileName("bdd-pilot-last-run.log"), false);
     assert.strictEqual(isPilotTrxFileName("results.trx"), false);
     assert.strictEqual(isPilotTrxFileName("bdd-pilot-evil.trx"), false);
   });

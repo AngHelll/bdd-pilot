@@ -44,6 +44,8 @@ interface Script {
   exitCode?: number | null;
   forced?: boolean;
   trxXml?: string;
+  /** Resolved by the test. The planned script is snapshotted so a later run can finish first. */
+  gate?: Promise<void>;
 }
 
 interface DotnetTestExports {
@@ -168,6 +170,7 @@ function simulateDotnetTest(
   callbacks: RunCallbacks,
   signal: AbortSignal,
 ): Promise<RunResult> {
+  const planned = script;
   signalAbortedAtEntry = signal.aborted;
   lastDotnetFilter = req.filter;
   lastExtraEnv = req.extraEnv;
@@ -175,34 +178,40 @@ function simulateDotnetTest(
   callbacks.onStart?.(`${req.dotnetPath} ${args.join(" ")}`);
   const trxPath = mod.resolveTrxPath(req);
 
-  if (script.mode === "abort-before") {
-    return Promise.resolve({
-      exitCode: null,
-      canceled: true,
-      forced: script.forced,
+  return (async () => {
+    if (planned.mode === "abort-before") {
+      return {
+        exitCode: null,
+        canceled: true,
+        forced: planned.forced,
+        trxPath,
+      };
+    }
+
+    if (planned.gate) {
+      await planned.gate;
+    }
+
+    if (planned.stdout) {
+      callbacks.onStdout?.(planned.stdout);
+    }
+    if (planned.stderr) {
+      callbacks.onStderr?.(planned.stderr);
+    }
+
+    const canceled = planned.mode === "abort-during" || planned.mode === "abort-during-with-trx";
+    if (planned.trxXml && (planned.mode === "complete" || planned.mode === "abort-during-with-trx")) {
+      fs.mkdirSync(path.dirname(trxPath), { recursive: true });
+      fs.writeFileSync(trxPath, planned.trxXml, "utf8");
+    }
+
+    return {
+      exitCode: planned.exitCode ?? (canceled ? null : 0),
+      canceled,
+      forced: planned.forced,
       trxPath,
-    });
-  }
-
-  if (script.stdout) {
-    callbacks.onStdout?.(script.stdout);
-  }
-  if (script.stderr) {
-    callbacks.onStderr?.(script.stderr);
-  }
-
-  const canceled = script.mode === "abort-during" || script.mode === "abort-during-with-trx";
-  if (script.trxXml && (script.mode === "complete" || script.mode === "abort-during-with-trx")) {
-    fs.mkdirSync(path.dirname(trxPath), { recursive: true });
-    fs.writeFileSync(trxPath, script.trxXml, "utf8");
-  }
-
-  return Promise.resolve({
-    exitCode: script.exitCode ?? (canceled ? null : 0),
-    canceled,
-    forced: script.forced,
-    trxPath,
-  });
+    };
+  })();
 }
 
 function createProject(): string {
@@ -370,7 +379,8 @@ describe("RunService.runExecution characterization", { concurrency: false }, () 
     assert.strictEqual(entry.skipped, 0);
     assert.strictEqual(entry.total, 1);
     assert.ok(entry.durationMs !== undefined && entry.durationMs >= 0 && entry.durationMs < 10_000);
-    assert.match(entry.id, /^run-\d+$/);
+    assert.match(entry.id, /^e[0-9a-f]{16}$/);
+    assert.ok(entry.trxPath?.endsWith(`bdd-pilot-${entry.id}.trx`));
     assert.strictEqual(entry.scenarios.length, 1);
     const scenario = entry.scenarios[0];
     assert.ok(scenario);
@@ -759,7 +769,7 @@ describe("RunService.runExecution characterization", { concurrency: false }, () 
     assert.strictEqual(result.canceled, true);
     assert.strictEqual(result.exitCode, null);
     assert.strictEqual(result.summary, undefined);
-    assert.match(entry.id, /^run-cancel-\d+$/);
+    assert.match(entry.id, /^e[0-9a-f]{16}$/);
     assert.strictEqual(entry.status, "canceled");
     assert.strictEqual(entry.passed, 1);
     assert.strictEqual(entry.failed, 0);
@@ -995,15 +1005,26 @@ describe("RunService.runExecution characterization", { concurrency: false }, () 
     try {
       script = { mode: "abort-before" };
       const started = await runService.runExecution(
-        executionRequest(projectDir, [target], { debug: true }),
+        executionRequest(projectDir, [target], {
+          debug: true,
+          projectKey: "aaaaaaaaaaaaaaaa/Debug.csproj",
+          projectLabel: "Debug.csproj",
+          origin: "tree",
+        }),
       );
+      assert.match(started.trxPath, /bdd-pilot-debug-e[0-9a-f]{16}\.trx$/);
       assert.strictEqual(started.debugStarted, true);
       await waitPastSecondBoundary();
       plantCucumber(projectDir, passedCucumber("From debug clock"), Date.now());
       await waitPastSecondBoundary();
       const other = createProject();
       script = { mode: "complete", trxXml: passedPlaceOrderTrx() };
-      await runService.runExecution(executionRequest(other, [scenarioTarget(other)]));
+      await runService.runExecution(
+        executionRequest(other, [scenarioTarget(other)], {
+          projectKey: "bbbbbbbbbbbbbbbb/Other.csproj",
+          projectLabel: "Other.csproj",
+        }),
+      );
 
       const finished = runService.finishDebugSession();
       assert.strictEqual(finished?.summary?.source, "cucumber");
@@ -1017,10 +1038,53 @@ describe("RunService.runExecution characterization", { concurrency: false }, () 
       assert.strictEqual(finished?.historyEntry?.acceptanceReason, "cucumber-during-run");
       const later = runService.getHistory().at(-2);
       assert.ok((finished?.historyEntry?.startedAt ?? Number.MAX_SAFE_INTEGER) < (later?.startedAt ?? 0));
+      assert.strictEqual(finished?.historyEntry?.projectKey, "aaaaaaaaaaaaaaaa/Debug.csproj");
+      assert.strictEqual(finished?.historyEntry?.origin, "tree");
+      assert.strictEqual(later?.projectKey, "bbbbbbbbbbbbbbbb/Other.csproj");
+      assert.strictEqual(runService.getLastRunSnapshot()?.projectKey, "aaaaaaaaaaaaaaaa/Debug.csproj");
+      assert.match(finished?.historyEntry?.id ?? "", /^e[0-9a-f]{16}$/);
+      assert.ok(started.trxPath.endsWith(`bdd-pilot-debug-${finished?.historyEntry?.id}.trx`));
+      assert.notStrictEqual(later?.id, finished?.historyEntry?.id);
     } finally {
       vscodeMock.workspace.workspaceFolders = previousFolders;
       runService.finishDebugSession();
     }
+  });
+
+  it("keeps the first invocation's project when a later invocation finishes first", async () => {
+    const projectDir = createProject();
+    const target = scenarioTarget(projectDir);
+    const keyA = "aaaaaaaaaaaaaaaa/A.csproj";
+    const keyB = "bbbbbbbbbbbbbbbb/B.csproj";
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    script = { mode: "complete", trxXml: passedPlaceOrderTrx(), gate };
+    const runService = service();
+    const first = runService.runExecution(
+      executionRequest(projectDir, [target], { projectKey: keyA, projectLabel: "A.csproj", origin: "command" }),
+    );
+    await new Promise((resolve) => setImmediate(resolve));
+    script = { mode: "complete", trxXml: passedPlaceOrderTrx() };
+    const second = await runService.runExecution(
+      executionRequest(projectDir, [target], { projectKey: keyB, projectLabel: "B.csproj", origin: "tree" }),
+    );
+    assert.strictEqual(second.historyEntry?.projectKey, keyB);
+    assert.strictEqual(runService.getLastRunSnapshot()?.projectKey, keyB);
+    release();
+    const finishedFirst = await first;
+    assert.strictEqual(finishedFirst.historyEntry?.projectKey, keyA);
+    assert.strictEqual(finishedFirst.historyEntry?.origin, "command");
+    assert.strictEqual(runService.getLastRunSnapshot()?.projectKey, keyA);
+    assert.strictEqual(runService.getLastRunSnapshot()?.executionId, finishedFirst.historyEntry?.id);
+    const dto = mapLastRun(runService.getLastRunSnapshot()!);
+    assert.strictEqual(dto.projectKey, keyA);
+    assert.strictEqual(dto.projectLabel, "A.csproj");
+    assert.strictEqual((dto as { executionId?: string }).executionId, undefined);
+    const ids = runService.getHistory().map((entry) => entry.id);
+    assert.strictEqual(new Set(ids).size, 2);
+    assert.ok(ids.every((id) => /^e[0-9a-f]{16}$/.test(id)));
   });
 });
 

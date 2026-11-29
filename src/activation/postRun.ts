@@ -25,7 +25,10 @@ import {
 } from "../core/feedback/postRunFeedback";
 import { showRunTerminal } from "./runTerminal";
 import { MessageKey } from "../core/i18n";
-import { selectEligiblePilotTrx } from "../core/results/pilotTrxDiscovery";
+import { findPilotTrxCandidates } from "../core/results/pilotTrxDiscovery";
+import { selectContextualTrx } from "../core/results/historyContext";
+import { selectStoredFailureSnapshot } from "../core/diagnostics/failureSnapshotScope";
+import { identityForExecutedTarget } from "./projectIdentity";
 import { TestResult } from "../core/results/trxParser";
 import { buildRerunFailedFilter, ProjectContext } from "../providers/testController";
 import { LocaleService } from "../providers/localeService";
@@ -164,33 +167,37 @@ export function createCopyFailureContextForAi(deps: {
   isRunActive: () => boolean;
 }): () => Promise<void> {
   return async (): Promise<void> => {
-    let snapshot = deps.runService.getLastFailedRunSnapshot();
+    const active = identityForExecutedTarget(deps.getProjectContext()?.testTarget);
+    const stored = deps.runService.getLastFailedRunSnapshot();
+    const decision = selectStoredFailureSnapshot(stored, active?.projectKey);
+    let snapshot = decision.present;
     const ai = readAiSettings();
-    if (!snapshot && ai.rehydrateFromTrx && !deps.isRunActive()) {
+    if (!snapshot && ai.rehydrateFromTrx && !deps.isRunActive() && active?.projectKey) {
       const ctx = deps.getProjectContext();
       if (ctx) {
         const outcomeAge = readOutcomeRehydrateSettings();
-        const lastHistory = deps.runService.getHistory().at(-1);
-        const historyTrx = lastHistory?.trxPath ? path.resolve(lastHistory.trxPath) : undefined;
-        const latest = selectEligiblePilotTrx(ctx.projectDir, {
+        const matched = selectContextualTrx({
+          activeKey: active.projectKey,
+          history: deps.runService.getHistory(),
+          candidates: findPilotTrxCandidates(ctx.projectDir),
           maxAgeMs: outcomeAge.maxAgeMs,
-          historyTrxAbsolutePath: historyTrx,
         });
-        if (latest) {
+        if (matched) {
           snapshot = tryBuildRehydratedFailureSnapshot({
             projectDir: ctx.projectDir,
-            trxAbsolutePath: latest.absolutePath,
-            trxMtimeMs: latest.mtimeMs,
-            history: lastHistory
-              ? {
-                  stage: lastHistory.stage,
-                  mode: lastHistory.mode,
-                  filter: lastHistory.filter,
-                }
-              : undefined,
+            trxAbsolutePath: matched.candidate.absolutePath,
+            trxMtimeMs: matched.candidate.mtimeMs,
+            history: {
+              stage: matched.entry.stage,
+              mode: matched.entry.mode,
+              filter: matched.entry.filter,
+            },
           });
           if (snapshot) {
-            deps.runService.hydrateLastFailedRunSnapshot(snapshot);
+            snapshot.projectKey = active.projectKey;
+            if (decision.mayReplaceStored) {
+              deps.runService.hydrateLastFailedRunSnapshot(snapshot);
+            }
           }
         }
       }

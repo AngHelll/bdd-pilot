@@ -10,6 +10,7 @@ import {
 } from "../core/results/dashboardView";
 import { Diagnostic } from "../core/diagnostics/analyzer";
 import { buildFlakyDashboardRows } from "../core/results/flakyDashboard";
+import { t } from "../core/i18n";
 import { RunHistoryEntry, scenarioHistoryKey } from "../core/results/runHistory";
 
 function entry(partial: Partial<RunHistoryEntry> & Pick<RunHistoryEntry, "id" | "stage">): RunHistoryEntry {
@@ -320,6 +321,7 @@ describe("dashboardView", () => {
       entry({
         id: "latest",
         stage: "test",
+        projectKey: "aaaaaaaaaaaaaaaa/Pay.csproj",
         timestamp: Date.UTC(2026, 10, 6, 18, 0, 0),
         durationMs: 1600,
         passed: 1,
@@ -366,6 +368,7 @@ describe("dashboardView", () => {
           durationMs: 1600,
           historyTimestamp: Date.UTC(2026, 10, 6, 18, 0, 0),
         },
+        activeProjectKey: "aaaaaaaaaaaaaaaa/Pay.csproj",
         primaryDiagnostic: diagnostic,
       },
     });
@@ -398,6 +401,7 @@ describe("dashboardView", () => {
         entry({
           id: "recorded",
           stage: "test",
+          projectKey: "aaaaaaaaaaaaaaaa/Pay.csproj",
           timestamp: Date.UTC(2026, 0, 2, 3, 4, 5),
           durationMs: 500,
           passed: 0,
@@ -421,6 +425,7 @@ describe("dashboardView", () => {
           durationMs: 500,
           historyTimestamp: Date.UTC(2026, 0, 2, 3, 4, 5),
         },
+        activeProjectKey: "aaaaaaaaaaaaaaaa/Pay.csproj",
       },
     });
     assert.match(built.header, /From last recorded run \(/);
@@ -510,5 +515,76 @@ describe("dashboardView", () => {
     assert.match(cucumber.main, /Canceled · Accepted Cucumber/);
     assert.match(cucumber.main, /Accepted based on the report's modification time\./);
     assert.doesNotMatch(cucumber.main, /\/secret\//);
+  });
+
+  it("scopes totals to the active project and leaves the hero on that project when All is selected", () => {
+    const active = "aaaaaaaaaaaaaaaa/A.csproj";
+    const history = [
+      entry({
+        id: "a",
+        stage: "test",
+        projectKey: active,
+        projectLabel: "A.csproj",
+        passed: 2,
+        failed: 0,
+        total: 2,
+      }),
+      entry({
+        id: "b",
+        stage: "test",
+        projectKey: "bbbbbbbbbbbbbbbb/B.csproj",
+        projectLabel: "B.csproj",
+        passed: 9,
+        failed: 0,
+        total: 9,
+        status: "canceled",
+      }),
+    ];
+    const context = {
+      activeProjectKey: active,
+      activeProjectLabel: "A.csproj",
+      lastKnown: {
+        passed: 7,
+        failed: 1,
+        skipped: 0,
+        provenance: "fromHistory" as const,
+      },
+    };
+    const activeView = regions({ history, context });
+    const allView = regions({
+      history,
+      context,
+      filter: { outcome: "all", runKind: "all", projectScope: "all" },
+    });
+    const narrowed = regions({
+      history,
+      context,
+      filter: { outcome: "any_failure", runKind: "all", projectScope: "active" },
+    });
+
+    assert.match(activeView.header, /This project · A\.csproj · History · 1 run · 2 passed/);
+    assert.doesNotMatch(activeView.header, /9 passed/);
+    assert.match(activeView.header, /class="pass">7</);
+    assert.match(allView.header, /All projects · History · 2 runs/);
+    assert.match(allView.header, /class="pass">7</);
+    assert.match(narrowed.header, /This project · A\.csproj · History · 1 run · 2 passed/);
+    assert.match(narrowed.main, /No runs match the current filters/);
+    assert.match(activeView.rail, /Counts use every saved run, not the project filter/);
+    assert.match(activeView.header, /Clear all history/);
+    assert.match(t("en", "dashboard.clearHistoryConfirm"), /every saved run in this workspace/);
+    assert.match(t("es", "dashboard.clearHistoryConfirm"), /todas las corridas guardadas/);
+    assert.doesNotMatch(activeView.main, /<td class="pass">9<\/td>/);
+    assert.match(allView.main, /<td class="pass">9<\/td>/);
+  });
+
+  it("shows an empty project state without presenting another project's rows", () => {
+    const view = regions({
+      history: [entry({ id: "legacy", stage: "test", passed: 4, failed: 0, total: 4 })],
+      context: { activeProjectKey: "aaaaaaaaaaaaaaaa/A.csproj", activeProjectLabel: "A.csproj" },
+    });
+    assert.match(view.main, /No saved runs for this project/);
+    assert.match(view.main, /All and No project still show the other saved runs/);
+    assert.doesNotMatch(view.main, /<td class="pass">4<\/td>/);
+    assert.doesNotMatch(view.header, /History ·/);
   });
 });

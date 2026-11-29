@@ -7,7 +7,7 @@ import {
 import { resolveFlakyFeaturePath } from "../core/results/flakyDashboard";
 import { RunTarget } from "../core/runner/filterBuilder";
 import { MessageKey } from "../core/i18n";
-import { RunKind } from "../core/results/runHistory";
+import { ExecutionOrigin, RunKind } from "../core/results/runHistory";
 import { DashboardContext } from "../providers/dashboardPanel";
 import { RunService } from "../providers/runService";
 import { TestTreeProvider } from "../providers/testTreeProvider";
@@ -16,7 +16,7 @@ import { showRunTerminal } from "./runTerminal";
 
 export type ExecuteRunFn = (
   target: RunTarget | RunTarget[],
-  opts?: { debug?: boolean; rawFilter?: string; runKind?: RunKind },
+  opts?: { debug?: boolean; rawFilter?: string; runKind?: RunKind; origin?: ExecutionOrigin },
 ) => Promise<void>;
 
 export interface DashboardCommandsDeps {
@@ -83,7 +83,7 @@ export function createDashboardCommands(deps: DashboardCommandsDeps) {
           void vscode.window.showInformationMessage(deps.tr("toast.noFailedRerun"));
           return;
         }
-        await deps.executeRun({ kind: "all" }, { rawFilter: filter });
+        await deps.executeRun({ kind: "all" }, { rawFilter: filter, origin: "dashboard" });
         return;
       }
       case "clearHistory": {

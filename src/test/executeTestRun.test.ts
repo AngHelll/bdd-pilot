@@ -151,6 +151,7 @@ function input(
     settings: { ...DEFAULT_SETTINGS },
     projectDir,
     totalExpected: 1,
+    executionId: "e0123456789abcdef",
     runDotnetTest: run,
     ...overrides,
   };
@@ -189,6 +190,9 @@ describe("executeTestRun", () => {
     assert.strictEqual(script.seenFilter, "FullyQualifiedName~OrdersFeature.PlaceOrder");
     assert.ok(script.seenArgs?.includes("--filter"));
     assert.ok(script.seenArgs?.includes("FullyQualifiedName~OrdersFeature.PlaceOrder"));
+    assert.ok(
+      script.seenArgs?.some((arg) => arg.includes("LogFileName=bdd-pilot-e0123456789abcdef.trx")),
+    );
     assert.strictEqual(script.seenExtraEnv?.CLIENT_SECRET, envSecret);
     assert.strictEqual(result.filter, script.seenFilter);
     assert.strictEqual(result.exitCode, 0);

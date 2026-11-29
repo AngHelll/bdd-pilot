@@ -6,6 +6,19 @@ Versioning: [Semver](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.80.0] — 2026-11-28
+
+### Added
+- **Execution identity** — A run that designates a TRX gets one id, separate from the lifecycle trace. That id is the history entry and the suffix of the new TRX name. It identifies the invocation. It does not prove who wrote the report.
+- **Executed target** — The history entry stores a portable key and the file name of the target that ran, plus where the run was started: the tree, CodeLens, a command, Test Explorer, or the dashboard.
+- **Project history** — The dashboard can show This project, All, or No project. Totals follow that choice. The chart and the stage, outcome, and run-kind filters still apply to the rows inside it. The hero and the tree tooltip stay on the active project when All is selected. Flaky counts still use every saved run, and the dashboard says so.
+- **Contextual restore** — Opening the project restores from the TRX that project designated. Copy Failure Context uses the same association and does not present another project's in-memory failure as evidence for the project that is open.
+
+### Changed
+- **Older runs** — Entries and numeric TRX names from before this version stay valid. An entry with no project stays under No project and All. It is not treated as the project that is open, and a TRX with no project association is not restored on its own.
+- **Clear history** — Still clears every saved run in the workspace, including other projects and runs with no project. Tree results stay. The confirmation says so.
+- **Public run API** — `apiVersion` stays 1. A history entry may include optional `projectKey`, `projectLabel`, and `origin`. `getLastRun()` may include optional `projectKey` and `projectLabel`. There is no public execution id on last run. Older entries omit the new fields. A missing field means the context was not stored. `getLastRun()`, `getRunHistory()`, and the completion events keep their current meaning, including a later finish from another project.
+
 ## [1.79.0] — 2026-11-28
 
 ### Added

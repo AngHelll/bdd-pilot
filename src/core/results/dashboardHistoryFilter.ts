@@ -1,5 +1,6 @@
 import { effectiveRunKind, RunHistoryEntry, RunKind } from "./runHistory";
 import { isCanceledRun, runHistoryStatus } from "./dashboardLastKnown";
+import { HistoryProjectScope } from "./historyContext";
 
 export type DashboardOutcomeFilter = "all" | "any_failure" | "all_passed" | "canceled";
 
@@ -7,6 +8,8 @@ export interface DashboardHistoryFilter {
   stage?: string; // undefined / "" / "all" = no filter
   outcome: DashboardOutcomeFilter;
   runKind?: RunKind | "all";
+  /** Omitted until the panel chooses a scope. The view then uses All. */
+  projectScope?: HistoryProjectScope | "default";
 }
 
 export const DEFAULT_DASHBOARD_HISTORY_FILTER: DashboardHistoryFilter = {
@@ -93,5 +96,10 @@ export function parseDashboardHistoryFilterMessage(
     runKindRaw === "run" || runKindRaw === "debug" || runKindRaw === "profile" || runKindRaw === "all"
       ? runKindRaw
       : "all";
-  return { stage, outcome, runKind };
+  const scopeRaw = msg.projectScope;
+  const projectScope: HistoryProjectScope | "default" | undefined =
+    scopeRaw === "active" || scopeRaw === "all" || scopeRaw === "unknown" || scopeRaw === "default"
+      ? scopeRaw
+      : undefined;
+  return { stage, outcome, runKind, ...(projectScope ? { projectScope } : {}) };
 }

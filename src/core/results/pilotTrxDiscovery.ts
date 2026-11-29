@@ -7,7 +7,7 @@ export interface PilotTrxCandidate {
   mtimeMs: number;
 }
 
-const PILOT_TRX_PATTERN = /^bdd-pilot(?:-debug)?-\d+\.trx$/i;
+const PILOT_TRX_PATTERN = /^bdd-pilot(?:-debug)?-(?:\d+|e[0-9a-f]{16})\.trx$/i;
 
 /** Matches TRX file names written by BDD Pilot (`trxArgs`). */
 export function isPilotTrxFileName(name: string): boolean {

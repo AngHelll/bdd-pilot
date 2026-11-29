@@ -398,7 +398,7 @@ export function registerExtensionCommands(deps: RegisterCommandsDeps): vscode.Di
           return;
         }
       }
-      await deps.executeRun(targets);
+      await deps.executeRun(targets, { origin: "command" });
     }),
 
     vscode.commands.registerCommand("bddPilot.selectProject", () => deps.selectProject()),
@@ -471,25 +471,25 @@ export function registerExtensionCommands(deps: RegisterCommandsDeps): vscode.Di
     }),
 
     vscode.commands.registerCommand("bddPilot.runAll", async () => {
-      await deps.executeRun({ kind: "all" });
+      await deps.executeRun({ kind: "all" }, { origin: "command" });
     }),
 
     vscode.commands.registerCommand("bddPilot.runNode", async (node: TreeNode) => {
       const target = toRunTarget(node);
       if (target) {
-        await deps.executeRun(target);
+        await deps.executeRun(target, { origin: "tree" });
       }
     }),
 
     vscode.commands.registerCommand("bddPilot.debugNode", async (node: TreeNode) => {
       const target = toRunTarget(node);
       if (target) {
-        await deps.executeRun(target, { debug: true });
+        await deps.executeRun(target, { debug: true, origin: "tree" });
       }
     }),
 
     vscode.commands.registerCommand("bddPilot.runFromCodeLens", async (target: RunTarget, debug?: boolean) => {
-      await deps.executeRun(target, { debug: !!debug });
+      await deps.executeRun(target, { debug: !!debug, origin: "codeLens" });
     }),
 
     vscode.commands.registerCommand("bddPilot.rerunFailed", async () => {
@@ -498,7 +498,7 @@ export function registerExtensionCommands(deps: RegisterCommandsDeps): vscode.Di
         void vscode.window.showInformationMessage(deps.tr("toast.noFailedRerun"));
         return;
       }
-      await deps.executeRun({ kind: "all" }, { rawFilter: filter });
+      await deps.executeRun({ kind: "all" }, { rawFilter: filter, origin: "command" });
     }),
 
     vscode.commands.registerCommand("bddPilot.saveProfile", async () => {
@@ -533,7 +533,7 @@ export function registerExtensionCommands(deps: RegisterCommandsDeps): vscode.Di
         { placeHolder: deps.tr("prompt.selectProfileRun") },
       );
       if (picked) {
-        await deps.executeRun({ kind: "all" }, { rawFilter: picked.profile.filter, runKind: "profile" });
+        await deps.executeRun({ kind: "all" }, { rawFilter: picked.profile.filter, runKind: "profile", origin: "command" });
       }
     }),
 
