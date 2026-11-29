@@ -45,8 +45,6 @@ export interface PilotSummaryViewModel {
   groupBy?: TreeGroupBy;
   /** Session notice when the last requested run did not start. Hidden while running. */
   notStarted?: RunNotStartedNotice;
-  /** Discover listed 0 tests; hold the short progress line until the first result. */
-  listedZeroHold?: boolean;
   /** Idle notice: `bin/` has no dll. Hidden while running. */
   outputsRemoved?: boolean;
   /** Current `run.noBuild`, used only to pick the removed phrase. */
@@ -76,7 +74,6 @@ export interface BuildPilotSummaryOptions {
   stage?: string;
   groupBy?: TreeGroupBy;
   notStarted?: RunNotStartedNotice;
-  listedZeroHold?: boolean;
   outputsRemoved?: boolean;
   noBuild?: boolean;
   buildContended?: boolean;
@@ -112,7 +109,6 @@ export function buildPilotSummaryViewModel(options: BuildPilotSummaryOptions): P
     stage: options.stage,
     groupBy: options.groupBy,
     notStarted: options.running ? undefined : options.notStarted,
-    listedZeroHold: options.running ? options.listedZeroHold : undefined,
     outputsRemoved: options.running ? undefined : options.outputsRemoved,
     noBuild: options.noBuild,
     buildContended: options.running ? options.buildContended : undefined,
@@ -288,8 +284,6 @@ export function formatPilotSummaryLabel(model: PilotSummaryViewModel, locale: Pi
     parts.push(t(locale, "tree.summaryRunning"));
     if (model.buildContended) {
       parts.push(t(locale, "tree.buildFilesInUse"));
-    } else if (model.listedZeroHold) {
-      parts.push(t(locale, "progress.listedZero"));
     } else {
       const liveText = resolveLiveProgressSummaryText(model, locale);
       if (liveText) {

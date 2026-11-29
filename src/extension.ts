@@ -127,7 +127,6 @@ export function activate(context: vscode.ExtensionContext): PilotRunApiV1 {
   let buildContended = false;
   // eslint-disable-next-line prefer-const -- assigned once after featureSync exists
   let outputWatch!: ReturnType<typeof createBuildOutputWatch>;
-  let listedZeroHold = false;
   let progressSummaryRefreshTimer: ReturnType<typeof setTimeout> | undefined;
 
   const runService = new RunService(() =>
@@ -144,7 +143,7 @@ export function activate(context: vscode.ExtensionContext): PilotRunApiV1 {
       progressSummaryRefreshTimer = undefined;
       treeProvider.refreshPilotSummary();
       const count =
-        listedZeroHold || !activeLiveProgress || runService.isDebugActive()
+        !activeLiveProgress || runService.isDebugActive()
           ? undefined
           : formatProgressCount(activeLiveProgress, localeService.getLocale());
       statusBar.setLiveCount(count);
@@ -158,7 +157,6 @@ export function activate(context: vscode.ExtensionContext): PilotRunApiV1 {
   const clearActiveLiveProgress = (): void => {
     activeLiveProgress = undefined;
     buildContended = false;
-    listedZeroHold = false;
     statusBar.setLiveCount(undefined);
     if (progressSummaryRefreshTimer) {
       clearTimeout(progressSummaryRefreshTimer);
@@ -201,7 +199,6 @@ export function activate(context: vscode.ExtensionContext): PilotRunApiV1 {
       liveProgress: activeLiveProgress,
       unmappedCount: getLastMappingReport()?.unmapped,
       notStarted: runNotStartedNotice,
-      listedZeroHold,
       outputsRemoved,
       noBuild: readSettings().runNoBuild,
       buildContended,
@@ -598,7 +595,6 @@ export function activate(context: vscode.ExtensionContext): PilotRunApiV1 {
 
   const setRunNotStartedNotice = (notice: RunNotStartedNotice): void => {
     runNotStartedNotice = notice;
-    listedZeroHold = false;
     treeProvider.refreshPilotSummary();
   };
   const clearRunNotStartedNotice = (): void => {
@@ -615,10 +611,6 @@ export function activate(context: vscode.ExtensionContext): PilotRunApiV1 {
       runNotStartedNotice = undefined;
       treeProvider.refreshPilotSummary();
     }
-  };
-  const setListedZeroHold = (hold: boolean): void => {
-    listedZeroHold = hold;
-    scheduleProgressSummaryRefresh();
   };
 
   managed = createManagedController({
@@ -804,7 +796,6 @@ export function activate(context: vscode.ExtensionContext): PilotRunApiV1 {
     persistHistory,
     setRunNotStartedNotice,
     clearRunNotStartedNotice,
-    setListedZeroHold,
     suspendOutputWatch: () => outputWatch.suspend(),
     resumeOutputWatch: () => outputWatch.resume(),
     noteExecutionEntered: () => outputWatch.noteExecutionEntered(),

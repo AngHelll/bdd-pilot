@@ -382,7 +382,6 @@ const EN = {
   "prompt.selectProject": "Select test project or solution for BDD Pilot",
 
   "progress.running": "Running tests ({stage}/{mode})",
-  "progress.listedZero": "0 tests listed",
   "progress.discovering": "Discovering outline rows…",
   "progress.debugging": "Debugging tests ({stage})",
   "progress.starting": "Starting…",
@@ -992,7 +991,6 @@ const ES: Record<keyof typeof EN, string> = {
   "prompt.selectProject": "Selecciona proyecto o solución de tests para BDD Pilot",
 
   "progress.running": "Ejecutando tests ({stage}/{mode})",
-  "progress.listedZero": "0 tests listados",
   "progress.discovering": "Descubriendo filas de outline…",
   "progress.debugging": "Depurando tests ({stage})",
   "progress.starting": "Iniciando…",

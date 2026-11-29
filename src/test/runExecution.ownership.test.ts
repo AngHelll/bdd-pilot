@@ -7,9 +7,10 @@ import { after, afterEach, before, beforeEach, describe, it, mock } from "node:t
 import type * as vscode from "vscode";
 import type { createRunExecutor as CreateRunExecutor, RunExecutionDeps } from "../activation/runExecution";
 import type { PostRunFeedbackRequest } from "../core/feedback/postRunFeedback";
-import type { DomainGroup, FeatureInfo, ScenarioInfo } from "../core/gherkin/model";
+import type { DomainGroup, FeatureInfo, OutlineExample, ScenarioInfo } from "../core/gherkin/model";
 import { isTraceEnabled, resetTraceState, startTraceSession } from "../core/observability/lifecycleTrace";
 import type { RunTarget } from "../core/runner/filterBuilder";
+import { resolveExecutionFilter } from "../core/runner/executeTestRun";
 import { PROGRESS_QUIET_AFTER_MS, type LiveProgressState, type TestCompletionEvent } from "../core/runner/liveProgress";
 import {
   abortOwnedRun,
@@ -81,12 +82,17 @@ interface Harness {
   executions: RunRequest[];
   preflight: (req: RunRequest) => Promise<PreflightResult>;
   execute: (req: RunRequest) => Promise<RunServiceResult>;
-  run: (target?: RunTarget) => Promise<void>;
+  run: (target?: RunTarget | RunTarget[]) => Promise<void>;
 }
 
-function createHarness(options?: { needsTheoryDiscovery?: boolean }): Harness {
+function createHarness(options?: {
+  needsTheoryDiscovery?: boolean;
+  domains?: DomainGroup[];
+  enrich?: (signal?: AbortSignal) => Promise<void>;
+  onClearResults?: (state: RunOwnershipState) => void;
+}): Harness {
   const feature = featureIn(tempDir);
-  const domains: DomainGroup[] = [{ name: "Orders", features: [feature] }];
+  const domains: DomainGroup[] = options?.domains ?? [{ name: "Orders", features: [feature] }];
   const project = {
     projectDir: tempDir,
     testTarget: path.join(tempDir, "Orders.csproj"),
@@ -118,7 +124,10 @@ function createHarness(options?: { needsTheoryDiscovery?: boolean }): Harness {
     getDomains: () => domains,
     getTagGroups: () => [],
     needsTheoryDiscovery: () => options?.needsTheoryDiscovery === true,
-    clearResultsForRunScope: note("clearResultsForRunScope"),
+    clearResultsForRunScope: () => {
+      harness.calls.push("clearResultsForRunScope");
+      options?.onClearResults?.(harness.state);
+    },
     applyLiveResult: note("applyLiveResult"),
   };
   const deps: RunExecutionDeps = {
@@ -140,8 +149,9 @@ function createHarness(options?: { needsTheoryDiscovery?: boolean }): Harness {
     refreshUi: () => undefined,
     getProjectContext: () => project,
     selectProject: async () => true,
-    enrichTheoryRows: async () => {
+    enrichTheoryRows: async (signal) => {
       harness.calls.push("enrichTheoryRows");
+      await options?.enrich?.(signal);
     },
     applyRunSummaryToTree: note("applyRunSummaryToTree"),
     notifyPostRunFeedback: (request) => {
@@ -150,9 +160,6 @@ function createHarness(options?: { needsTheoryDiscovery?: boolean }): Harness {
     persistHistory: note("persistHistory"),
     setRunNotStartedNotice: note("setRunNotStartedNotice"),
     clearRunNotStartedNotice: note("clearRunNotStartedNotice"),
-    setListedZeroHold: (hold) => {
-      harness.calls.push(`setListedZeroHold:${hold}`);
-    },
     suspendOutputWatch: () => undefined,
     resumeOutputWatch: () => undefined,
     noteExecutionEntered: note("noteExecutionEntered"),
@@ -281,21 +288,25 @@ describe("createRunExecutor — run ownership (Hardening 002/003)", { concurrenc
       assert.strictEqual(h.state.activeRun, newer);
     });
 
-    it("force-unlock during the discover probe: no dotnet test and no listed-zero hold", async () => {
-      const h = createHarness();
-      const probe = deferred<string[]>();
-      listTestsModule.listDotnetTestsWithBudget = () => probe.promise;
+    it("force-unlock during theory enrich: no dotnet test and no history", async () => {
+      const probe = deferred<void>();
+      const h = createHarness({
+        needsTheoryDiscovery: true,
+        enrich: () => probe.promise,
+      });
 
       const done = h.run();
       await flushPromises();
-      // Cleared while still the owner, before the probe. Not rolled back.
-      assert.ok(h.calls.includes("clearResultsForRunScope"));
+      assert.ok(h.calls.includes("enrichTheoryRows"));
+      assert.strictEqual(h.executions.length, 0);
       const newer = forceUnlockAndStartNewRun(h.state);
       const callsBefore = h.calls.length;
-      probe.resolve([]);
+      probe.resolve();
       await done;
 
       assert.strictEqual(h.executions.length, 0);
+      assert.strictEqual(h.feedback.length, 0);
+      assert.ok(!h.calls.includes("persistHistory"));
       assert.deepStrictEqual(h.calls.slice(callsBefore), []);
       assert.strictEqual(h.state.activeRun, newer);
     });
@@ -304,14 +315,12 @@ describe("createRunExecutor — run ownership (Hardening 002/003)", { concurrenc
   describe("Hardening 002 guards after the process started", () => {
     it("late progress and canceled results of the older run are not published", async () => {
       const h = createHarness();
-      listTestsModule.listDotnetTestsWithBudget = async () => [];
       const result = deferred<RunServiceResult>();
       h.execute = () => result.promise;
 
       const done = h.run();
       await flushPromises();
       assert.strictEqual(h.executions.length, 1);
-      assert.ok(h.calls.includes("setListedZeroHold:true"));
       const onProgress = h.executions[0].onProgress!;
       onProgress(progressState(0));
       assert.ok(h.calls.includes("setActiveLiveProgress"));
@@ -382,7 +391,6 @@ describe("createRunExecutor — run ownership (Hardening 002/003)", { concurrenc
 
     it("an owned run applies live results, the summary, feedback and history, then releases", async () => {
       const h = createHarness();
-      listTestsModule.listDotnetTestsWithBudget = async () => [];
       const result = deferred<RunServiceResult>();
       h.execute = () => result.promise;
 
@@ -396,8 +404,6 @@ describe("createRunExecutor — run ownership (Hardening 002/003)", { concurrenc
 
       for (const name of [
         "clearResultsForRunScope",
-        "setListedZeroHold:true",
-        "setListedZeroHold:false",
         "setActiveLiveProgress",
         "applyLiveResult",
         "applyRunSummaryToTree",
@@ -413,7 +419,7 @@ describe("createRunExecutor — run ownership (Hardening 002/003)", { concurrenc
   });
 
   describe("observed list-tests waits", () => {
-    it("records one measured wait for a filtered command and none for a direct list call", async () => {
+    it("records not-applicable for a filtered command and does not call list-tests", async () => {
       resetTraceState();
       assert.strictEqual(isTraceEnabled(), false);
       let listed = 0;
@@ -423,20 +429,15 @@ describe("createRunExecutor — run ownership (Hardening 002/003)", { concurrenc
       };
       const h = createHarness();
       await h.run();
-      assert.strictEqual(listed, 1);
+      assert.strictEqual(listed, 0);
       assert.strictEqual(h.executions.length, 1);
-      const waits = h.executions[0]?.timing?.listTests ?? [];
-      assert.strictEqual(waits.length, 1);
-      assert.strictEqual(waits[0]?.kind, "list-tests");
-      assert.strictEqual(waits[0]?.status, "measured");
+      assert.deepStrictEqual(h.executions[0]?.timing?.listTests, [
+        { kind: "list-tests", status: "not-applicable" },
+      ]);
       assert.strictEqual(h.calls.includes("enrichTheoryRows"), false);
-
-      const untouched = { listTests: [] as const };
-      await listTestsModule.listDotnetTestsWithBudget();
-      assert.deepStrictEqual(untouched.listTests, []);
     });
 
-    it("records not-applicable when the command does not await list-tests", async () => {
+    it("records not-applicable for Run All", async () => {
       let listed = 0;
       listTestsModule.listDotnetTestsWithBudget = async () => {
         listed += 1;
@@ -450,25 +451,159 @@ describe("createRunExecutor — run ownership (Hardening 002/003)", { concurrenc
       ]);
     });
 
-    it("keeps two list-tests waits in await order", async () => {
-      const order: string[] = [];
+    it("records one measured wait when theory enrichment still runs", async () => {
+      let listed = 0;
       listTestsModule.listDotnetTestsWithBudget = async () => {
-        order.push("probe");
+        listed += 1;
         return ["OrdersFeature.PlaceOrder"];
       };
       const h = createHarness({ needsTheoryDiscovery: true });
       const feature = featureIn(tempDir);
-      h.calls.length = 0;
-      const original = h.run;
-      await original({ kind: "scenario", feature, scenario });
+      await h.run({ kind: "scenario", feature, scenario });
+      assert.strictEqual(listed, 0);
       assert.deepStrictEqual(
         h.calls.filter((name) => name === "enrichTheoryRows"),
         ["enrichTheoryRows"],
       );
-      assert.deepStrictEqual(order, ["probe"]);
       const waits = h.executions[0]?.timing?.listTests ?? [];
-      assert.strictEqual(waits.length, 2);
-      assert.ok(waits.every((interval) => interval.status === "measured" && interval.kind === "list-tests"));
+      assert.strictEqual(waits.length, 1);
+      assert.strictEqual(waits[0]?.kind, "list-tests");
+      assert.strictEqual(waits[0]?.status, "measured");
     });
+  });
+
+  describe("filtered execution does not list tests", () => {
+    const row: OutlineExample = {
+      rowIndex: 0,
+      line: 8,
+      headers: ["first", "second", "result"],
+      values: ["1", "2", "3"],
+      label: "first=1, second=2 +1",
+    };
+
+    function smokeFeature(): FeatureInfo {
+      return {
+        name: "Smoke",
+        filePath: path.join(tempDir, "Features", "Smoke.feature"),
+        tags: ["bdd-pilot-smoke"],
+        scenarios: [
+          { name: "System is ready", tags: ["smoke"], line: 6, isOutline: false },
+          {
+            name: "Add two numbers",
+            tags: [],
+            line: 10,
+            isOutline: true,
+            examples: [row],
+          },
+        ],
+      };
+    }
+
+    function greetingsFeature(): FeatureInfo {
+      return {
+        name: "Greetings",
+        filePath: path.join(tempDir, "Features", "Greetings.feature"),
+        tags: [],
+        scenarios: [
+          {
+            name: "Welcome user",
+            tags: [],
+            line: 3,
+            isOutline: true,
+            examples: [
+              {
+                rowIndex: 0,
+                line: 8,
+                headers: ["name"],
+                values: ["Alice"],
+                label: "name=Alice",
+              },
+            ],
+          },
+        ],
+      };
+    }
+
+    function commerceFeature(): FeatureInfo {
+      return {
+        name: "E-Commerce",
+        filePath: path.join(tempDir, "Features", "E-Commerce.feature"),
+        tags: ["bdd-pilot-smoke"],
+        scenarios: [{ name: "Store is available", tags: ["smoke"], line: 5, isOutline: false }],
+      };
+    }
+
+    it("keeps the same filter for feature, scenario, tag, row, domain, and a combined selection", async () => {
+      const smoke = smokeFeature();
+      const greetings = greetingsFeature();
+      const commerce = commerceFeature();
+      const ready = smoke.scenarios[0];
+      const add = smoke.scenarios[1];
+      const welcome = greetings.scenarios[0];
+      const domains: DomainGroup[] = [{ name: "General", features: [commerce, greetings, smoke] }];
+      const plans: Array<{ name: string; targets: RunTarget[] }> = [
+        { name: "feature", targets: [{ kind: "feature", feature: smoke }] },
+        { name: "scenario", targets: [{ kind: "scenario", feature: smoke, scenario: ready }] },
+        { name: "tag", targets: [{ kind: "tag", tag: "smoke" }] },
+        {
+          name: "row",
+          targets: [{ kind: "outlineRow", feature: smoke, scenario: add, example: row }],
+        },
+        { name: "domain", targets: [{ kind: "domain", group: domains[0] }] },
+        {
+          name: "combined",
+          targets: [
+            { kind: "scenario", feature: smoke, scenario: ready },
+            { kind: "scenario", feature: greetings, scenario: welcome },
+          ],
+        },
+      ];
+      const expected: Record<string, string> = {
+        feature: "FullyQualifiedName~SmokeFeature",
+        scenario: "FullyQualifiedName~SmokeFeature.SystemIsReady",
+        tag: "Category=smoke",
+        row: '(FullyQualifiedName~SmokeFeature.AddTwoNumbers&DisplayName~first: %221%22, second: %222%22, result: %223%22)',
+        domain:
+          "FullyQualifiedName~E_CommerceFeature|FullyQualifiedName~GreetingsFeature|FullyQualifiedName~SmokeFeature",
+        combined:
+          "FullyQualifiedName~SmokeFeature.SystemIsReady|FullyQualifiedName~GreetingsFeature.WelcomeUser",
+      };
+      let listed = 0;
+      listTestsModule.listDotnetTestsWithBudget = async () => {
+        listed += 1;
+        return [];
+      };
+      const h = createHarness({ domains });
+      for (const plan of plans) {
+        await h.run(plan.targets.length === 1 ? plan.targets[0] : plan.targets);
+        const request = h.executions.at(-1);
+        assert.ok(request, plan.name);
+        assert.deepStrictEqual(
+          resolveExecutionFilter({
+            targets: request.targets,
+            filterMapping: request.settings.filterMapping,
+          }),
+          expected[plan.name],
+          plan.name,
+        );
+        assert.deepStrictEqual(request.timing?.listTests, [
+          { kind: "list-tests", status: "not-applicable" },
+        ]);
+      }
+      assert.strictEqual(listed, 0);
+    });
+  });
+
+  it("abort while clearing the run scope does not start the process", async () => {
+    const h = createHarness({
+      onClearResults: (state) => {
+        abortOwnedRun(state);
+      },
+    });
+    await h.run();
+    assert.strictEqual(h.executions.length, 0);
+    assert.strictEqual(h.feedback.length, 1);
+    assert.strictEqual(h.feedback[0].canceled, true);
+    assert.ok(!h.calls.includes("persistHistory"));
   });
 });

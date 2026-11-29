@@ -197,11 +197,9 @@ describe("MTP list-tests", () => {
       dotnetPath: "dotnet",
       projectDir: "/proj/mtp",
       testTarget: "MtpBdd.csproj",
-      filter: "Category=smoke",
       runner: "mtp",
     });
     assert.deepStrictEqual(args, ["test"]);
     assert.ok(!args.includes("--list-tests"));
-    assert.ok(!args.includes("--filter"));
   });
 });

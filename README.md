@@ -132,7 +132,7 @@ Pilot auto-detects the test project. Settings you're most likely to touch:
 | `bddPilot.requireConfirmationForStages` | `["stg","prod"]` | Stages that ask for confirmation |
 | `bddPilot.security.allowProductionRuns` | `false` | Allow `STAGE=prod` (confirmation still applies) |
 | `bddPilot.dotnetPath` | `dotnet` | Path to `dotnet` |
-| `bddPilot.run.noBuild` | `false` | Pass `--no-build` |
+| `bddPilot.run.noBuild` | `false` | Pass `--no-build`. Pilot does not compile before that process. A missing project DLL can fail the run even when other DLLs remain under `bin/` |
 | `bddPilot.run.suggestScopedWhenLarge` | `true` | Suggest a scoped run before Run All on large suites |
 | `bddPilot.run.cliVerbosity` | `""` | `dotnet test --verbosity` |
 | `bddPilot.run.blame` | `false` | Pass `--blame` |

@@ -370,7 +370,6 @@ describe("pilotSummaryViewModel", () => {
       rehydrateNotice: undefined,
       running: true,
       liveProgress: parser.getState(),
-      listedZeroHold: true,
       buildContended: true,
     });
     const label = formatPilotSummaryLabel(vm, "en");
@@ -402,11 +401,10 @@ describe("pilotSummaryViewModel", () => {
       rehydrateNotice: undefined,
       running: true,
       notStarted: { reason: "gate-declined", unboundCount: 3 },
-      listedZeroHold: true,
     });
     const label = formatPilotSummaryLabel(vm, "en");
     assert.ok(label.includes("Running Gherkin…"));
-    assert.ok(label.includes("0 tests listed"));
+    assert.ok(!label.includes("0 tests listed"));
     assert.ok(!label.includes("did not start"));
     assert.ok(!label.includes("No inició"));
     const es = formatPilotSummaryLabel(
@@ -416,12 +414,11 @@ describe("pilotSummaryViewModel", () => {
         lastHistory: undefined,
         rehydrateNotice: undefined,
         running: true,
-        listedZeroHold: true,
       }),
       "es",
     );
     assert.ok(es.includes("Ejecutando Gherkin…"));
-    assert.ok(es.includes("0 tests listados"));
+    assert.ok(!es.includes("0 tests listados"));
     assert.ok(!es.includes("No inició"));
   });
 

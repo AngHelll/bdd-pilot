@@ -18,7 +18,7 @@ import {
 } from "../core/results/observedTiming";
 import { resolveRunKind, ExecutionOrigin, RunKind } from "../core/results/runHistory";
 import { identityForExecutedTarget } from "./projectIdentity";
-import { RunTarget, buildCombinedFilter, selectionHasIndistinguishableOutlineRow } from "../core/runner/filterBuilder";
+import { RunTarget, selectionHasIndistinguishableOutlineRow } from "../core/runner/filterBuilder";
 import { formatRunCanceledLine } from "../core/runner/processTree";
 import {
   detectBuildFileLock,
@@ -28,14 +28,7 @@ import {
   assessBuildOutputs,
   shouldBlockForMissingOutputs,
 } from "../core/runner/buildOutputReadiness";
-import {
-  DISCOVER_LIST_TIMEOUT_MS,
-  classifyDiscoverTime,
-  formatDiscoverTimeLine,
-  shouldProbeDiscoverList,
-} from "../core/runner/discoverTime";
-import { listDotnetTestsWithBudget } from "../core/runner/listTests";
-import { readTestRunner } from "../core/runner/testRunner";
+import { EMPTY_GHERKIN_DISCOVER_LINE } from "../core/runner/discoverTime";
 import {
   formatProgressMessage,
   LiveProgressState,
@@ -96,7 +89,6 @@ export interface RunExecutionDeps {
   persistHistory: () => void;
   setRunNotStartedNotice: (notice: RunNotStartedNotice) => void;
   clearRunNotStartedNotice: () => void;
-  setListedZeroHold: (hold: boolean) => void;
   suspendOutputWatch: () => void;
   resumeOutputWatch: () => void;
   noteExecutionEntered: () => void;
@@ -302,10 +294,7 @@ export function createRunExecutor(deps: RunExecutionDeps) {
     }
 
     if ((opts?.debug ? estimated : totalExpected) === 0) {
-      const emptyLine = formatDiscoverTimeLine(classifyDiscoverTime({ gherkin: 0 }));
-      if (emptyLine) {
-        writeRunTerminal(`[bdd-pilot] ${emptyLine}\n`);
-      }
+      writeRunTerminal(`[bdd-pilot] ${EMPTY_GHERKIN_DISCOVER_LINE}\n`);
       noteDidNotStart({ reason: "empty-scope" });
       releaseRunLock();
       return;
@@ -419,7 +408,6 @@ export function createRunExecutor(deps: RunExecutionDeps) {
         const progressIncrement = totalExpected && totalExpected > 0 ? 100 / totalExpected : 0;
         let lastMessage = "";
         let lastProgressState: LiveProgressState | undefined;
-        let holdListedZeroNotice = false;
         let quietTimer: ReturnType<typeof setTimeout> | undefined;
         const staleSkipped = new Set<"progress" | "results">();
         // Lock held but replaced (force-unlock): keep settling, skip shared writes.
@@ -453,7 +441,7 @@ export function createRunExecutor(deps: RunExecutionDeps) {
           clearQuietTimer();
           quietTimer = setTimeout(() => {
             quietTimer = undefined;
-            if (holdListedZeroNotice || !lastProgressState) {
+            if (!lastProgressState) {
               return;
             }
             const state: LiveProgressState = {
@@ -480,15 +468,6 @@ export function createRunExecutor(deps: RunExecutionDeps) {
           if (!opts?.debug && !stale) {
             deps.setActiveLiveProgress(state);
             deps.scheduleProgressSummaryRefresh();
-          }
-          if (holdListedZeroNotice && !event) {
-            return;
-          }
-          if (event) {
-            if (holdListedZeroNotice && !stale) {
-              deps.setListedZeroHold(false);
-            }
-            holdListedZeroNotice = false;
           }
           const message = formatProgressMessage(state, deps.localeService.getLocale());
           if (event && progressIncrement > 0) {
@@ -559,49 +538,8 @@ export function createRunExecutor(deps: RunExecutionDeps) {
           const runLocale = deps.localeService.getLocale();
           let fileLockHinted = false;
 
-          const scopedFilter =
-            opts?.rawFilter?.trim() ||
-            (runTargets.length === 0 || runTargets.some((t) => t.kind === "all")
-              ? undefined
-              : buildCombinedFilter(runTargets, settings.filterMapping));
-          if (
-            shouldProbeDiscoverList({
-              targets: runTargets,
-              filter: scopedFilter,
-              rawFilter: Boolean(opts?.rawFilter),
-              debug: Boolean(opts?.debug),
-              runner: readTestRunner(project.projectDir, process.env),
-            })
-          ) {
-            let listed: number | undefined;
-            await measureAwaitedListTests(timing, async () => {
-              try {
-                const names = await listDotnetTestsWithBudget(
-                  {
-                    dotnetPath: settings.dotnetPath || "dotnet",
-                    projectDir: project.projectDir,
-                    testTarget: project.testTarget,
-                    filter: scopedFilter,
-                  },
-                  DISCOVER_LIST_TIMEOUT_MS,
-                  controller.signal,
-                );
-                listed = names.length;
-              } catch {
-                listed = undefined;
-              }
-            });
-            if (stopIfCanceledBeforeStart()) {
-              return;
-            }
-            const classified = classifyDiscoverTime({ listed, gherkin: totalExpected });
-            if (classified.kind === "zero") {
-              const listedZeroMessage = deps.tr("progress.listedZero");
-              lastMessage = listedZeroMessage;
-              holdListedZeroNotice = true;
-              deps.setListedZeroHold(true);
-              progress.report({ message: listedZeroMessage });
-            }
+          if (stopIfCanceledBeforeStart()) {
+            return;
           }
 
           const writeRunStream = (chunk: string): void => {

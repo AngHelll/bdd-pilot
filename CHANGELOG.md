@@ -6,6 +6,13 @@ Versioning: [Semver](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.82.0] — 2026-11-29
+
+### Changed
+- **Purpose-driven discovery** — A filtered run spends less time getting ready. Running a feature, scenario, tag, outline row, domain, or combined selection no longer starts a separate `dotnet test --list-tests` before the test process. That listing did not choose the tests. The filter sent to `dotnet test` stays the same. Outline rows that are not written in the feature file are still looked up when a run needs them, and that lookup remains the wait you see.
+- **Observed Timing** — When a run did not wait for list-tests, the dashboard says so. It does not invent a zero-length wait.
+- **No build** — `bddPilot.run.noBuild` still tells the test process not to compile. When outline discovery is not needed, a filtered run no longer compiles by accident through the old listing. With no-build on, Pilot uses the assembly that is already there, and the existing check still only looks for any DLL under `bin/`. An older assembly can produce the results of that earlier compile. If the project DLL is missing, the run can fail even when other DLLs remain. Leaving no-build off lets `dotnet test` compile, as before. A run that needs outline discovery can still compile during that lookup. This release does not change which tests a filter matches, and it does not change how missing build outputs are judged.
+
 ## [1.81.0] — 2026-11-29
 
 ### Added

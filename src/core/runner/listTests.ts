@@ -15,16 +15,15 @@ export interface ListTestsRequest {
   dotnetPath: string;
   projectDir: string;
   testTarget?: string;
-  /** Same `--filter` as the upcoming `dotnet test` run, when probing discover-time. */
-  filter?: string;
-  /** MTP does not receive `--list-tests`. Callers skip the probe instead. */
+  /** MTP does not receive `--list-tests`. Callers skip the command instead. */
   runner?: DotnetTestRunner;
 }
 
 /**
- * Pure argv for `dotnet test --list-tests` (optional `--filter`).
+ * Pure argv for an unfiltered `dotnet test --list-tests`.
  * Microsoft Testing Platform gets no `--list-tests`: a listed=0 result would
  * be a false "no tests" signal. Discovery is skipped for that runner.
+ * Execution does not list tests. Theory enrichment and CLI discover do.
  */
 export function buildListTestsArgs(req: ListTestsRequest): string[] {
   if (req.runner === "mtp") {
@@ -35,10 +34,6 @@ export function buildListTestsArgs(req: ListTestsRequest): string[] {
     args.push(req.testTarget);
   }
   args.push("--list-tests", "--nologo");
-  const filter = req.filter?.trim();
-  if (filter) {
-    args.push("--filter", filter);
-  }
   return args;
 }
 
