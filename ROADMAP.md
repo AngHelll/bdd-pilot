@@ -1,7 +1,7 @@
 # BDD Pilot — Roadmap
 
 > Living document: what shipped, what is in progress, and what comes next.  
-> **Current release: v1.80.0** · **Marketplace: v1.80.0** · **Open VSX: v1.80.0** · **Next: Execution Timeline 003** · **959 unit tests**  
+> **Current release: v1.85.0** · **Marketplace: v1.85.0** · **Open VSX: v1.85.0** · **Next: Execution Timeline 003** · **1036 unit tests**  
 > **Host (2026-11-14):** VS Code ≥1.145.3 · Node 26.13.1 / 22.23.5 · .NET runtime 8.0.34 + SDK 8.0.428 (plan → .NET 10 LTS)
 
 ---
@@ -22,7 +22,7 @@ Samples ya en `net10.0` donde aplica; runners y máquinas de dogfood deben lleva
 
 | Status | Item |
 |--------|------|
-| ✅ Shipped (GitHub + Marketplace + Open VSX) | v0.1.0 → **v1.80.0** |
+| ✅ Shipped (GitHub + Marketplace + Open VSX) | v0.1.0 → **v1.85.0** |
 | 🔐 Ops | Host OK · **CI Node 22.23.5** aplicado · .NET samples 10.0.x — ver sección Host |
 | 🎯 Next | Execution Timeline 003 — not started |
 | 🎯 Ecosystem | Jarvis cross-ext ✅ |
@@ -1411,4 +1411,4 @@ src/
 
 ---
 
-*Last updated: v1.83.0 selection resolution published to Marketplace and Open VSX.*
+*Last updated: v1.85.0 unified execution record published to Marketplace and Open VSX. Architecture Convergence 002 is closed. Residual limits stay open.*
