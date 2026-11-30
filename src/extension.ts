@@ -595,7 +595,7 @@ export function activate(context: vscode.ExtensionContext): PilotRunApiV1 {
   const applyRunSummaryToTree = (
     summary: UnifiedSummary,
     targets: RunTarget[],
-    options?: { canceled?: boolean; rawFilter?: boolean },
+    options?: { canceled?: boolean; rawFilter?: boolean; reconciliation?: import("./core/results/reconciliation").ReconciliationReport },
   ) => rehydrate.applyRunSummaryToTree(summary, targets, options);
 
   const setRunNotStartedNotice = (notice: RunNotStartedNotice): void => {
@@ -633,7 +633,10 @@ export function activate(context: vscode.ExtensionContext): PilotRunApiV1 {
     getAnalyzeOptions: () => readAnalyzeOptions(localeService.getLocale()),
     getBindingGate: () => readBindingGate(),
     onResultsApplied: (summary, ctx) => {
-      applyRunSummaryToTree(summary, ctx.targets, { canceled: ctx.canceled });
+      applyRunSummaryToTree(summary, ctx.targets, {
+        canceled: ctx.canceled,
+        reconciliation: ctx.reconciliation,
+      });
     },
     onPostRunFeedback: notifyPostRunFeedback,
     setRunNotStartedNotice,
@@ -743,16 +746,30 @@ export function activate(context: vscode.ExtensionContext): PilotRunApiV1 {
       const publication = debugResult.publication;
       if (publication?.publication === "accepted") {
         const token = outcomeStore.beginExclusiveWrite();
-        treeProvider.applyResults(debugResult.summary);
-        managed.finalizePendingDebugRun(debugResult.summary, debugResult.completionKind, "");
+        if (debugResult.reconciliation) {
+          treeProvider.applyVerdict(debugResult.reconciliation);
+        }
+        managed.finalizePendingDebugRun(
+          debugResult.summary,
+          debugResult.completionKind,
+          "",
+          debugResult.reconciliation,
+        );
         outcomeStore.commitExclusiveEvidence(
           token,
           storeEvidenceFromPublication(publication, "completed"),
           debugResult.historyEntry?.id,
         );
       } else {
-        treeProvider.applyResults(debugResult.summary);
-        managed.finalizePendingDebugRun(debugResult.summary, debugResult.completionKind, "");
+        if (debugResult.reconciliation) {
+          treeProvider.applyVerdict(debugResult.reconciliation);
+        }
+        managed.finalizePendingDebugRun(
+          debugResult.summary,
+          debugResult.completionKind,
+          "",
+          debugResult.reconciliation,
+        );
       }
       managed.refresh();
     } else {

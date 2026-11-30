@@ -1,4 +1,5 @@
 import type { ObservedInterval } from "./observedTiming";
+import type { PersistedReconciliation } from "./reconciliationPersist";
 import { TestOutcome } from "./trxParser";
 
 export interface ScenarioRunRecord {
@@ -10,6 +11,11 @@ export interface ScenarioRunRecord {
   errorMessage?: string;
   /** Present only when the matcher returned an outline row. Absence is not row zero. */
   rowIndex?: number;
+  /**
+   * Cell identity for a demonstrated outline row.
+   * Path, line, name and rowIndex do not prove the cells are unchanged.
+   */
+  rowFingerprint?: string;
 }
 
 export type RunHistoryStatus = "completed" | "canceled";
@@ -102,7 +108,12 @@ export interface RunHistoryEntry {
   mtpMode?: "legacy" | "resolved";
   mtpArgs?: string[];
   /** Absent on legacy entries. That is unknown, not `none` and not `matcher-v1`. */
-  attribution?: "matcher-v1" | "none";
+  attribution?: "reconciliation-v1" | "matcher-v1" | "none";
+  /**
+   * Compact verdict for reconciliation-v1. Absent on older entries.
+   * It is not a second match and it does not promote matcher-v1.
+   */
+  reconciliation?: PersistedReconciliation;
   diagnostics?: Array<{
     code: string;
     severity: "error" | "warning" | "info";

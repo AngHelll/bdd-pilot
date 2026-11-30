@@ -1,14 +1,37 @@
+import * as path from "path";
 import { XMLParser } from "fast-xml-parser";
 
 export type TestOutcome = "passed" | "failed" | "skipped" | "unknown";
+
+/** Compiled method joined from TestDefinitions. The DLL path is never retained. */
+export interface CompiledIdentity {
+  className: string;
+  method: string;
+  /** Absent when the TRX omitted codeBase. False only when a path was outside projectDir. */
+  assemblyInProject?: boolean;
+}
+
+export type JoinIssue = "join-missing" | "join-contradictory";
+
+/** Coordinates the Cucumber report actually carried. Never invented from a display name. */
+export interface CucumberSourceHint {
+  uri: string;
+  line: number;
+  keyword?: string;
+  name?: string;
+}
 
 export interface TestResult {
   testName: string;
   outcome: TestOutcome;
   durationMs?: number;
   errorMessage?: string;
+  /** Runner execution id. Not a Pilot execution id. */
   executionId?: string;
   testId?: string;
+  compiled?: CompiledIdentity;
+  joinIssue?: JoinIssue;
+  sourceHint?: CucumberSourceHint;
 }
 
 export interface TrxCounters {
@@ -37,6 +60,17 @@ interface TrxUnitTestResultNode {
   Output?: { ErrorInfo?: { Message?: string | number } };
 }
 
+interface TrxTestMethodNode {
+  "@_className"?: string;
+  "@_name"?: string;
+  "@_codeBase"?: string;
+}
+
+interface TrxUnitTestNode {
+  "@_id"?: string;
+  TestMethod?: TrxTestMethodNode;
+}
+
 interface TrxCountersNode {
   "@_total"?: string | number;
   "@_executed"?: string | number;
@@ -49,8 +83,13 @@ interface TrxCountersNode {
 const parser = new XMLParser({
   ignoreAttributes: false,
   attributeNamePrefix: "@_",
-  isArray: (name) => name === "UnitTestResult",
+  isArray: (name) => name === "UnitTestResult" || name === "UnitTest",
 });
+
+export interface ParseTrxOptions {
+  /** Used only to decide whether codeBase sits inside the project. The path is discarded. */
+  projectDir?: string;
+}
 
 /**
  * Parses the content of a Visual Studio TRX file into a flat list of results.
@@ -58,15 +97,22 @@ const parser = new XMLParser({
  * When ResultSummary.Counters exists, run totals use those counters (B1.4),
  * except skipped is raised to the UnitTestResult count when the summary omits skips.
  */
-export function parseTrx(xml: string): TrxSummary {
-  const doc = parser.parse(xml) as { TestRun?: { Results?: { UnitTestResult?: TrxUnitTestResultNode[] }; ResultSummary?: { Counters?: TrxCountersNode } } };
+export function parseTrx(xml: string, options?: ParseTrxOptions): TrxSummary {
+  const doc = parser.parse(xml) as {
+    TestRun?: {
+      Results?: { UnitTestResult?: TrxUnitTestResultNode[] };
+      ResultSummary?: { Counters?: TrxCountersNode };
+      TestDefinitions?: { UnitTest?: TrxUnitTestNode[] };
+    };
+  };
   const run = doc?.TestRun;
   const resultsNode = run?.Results;
   const rawResults = resultsNode?.UnitTestResult ?? [];
+  const definitions = indexTestDefinitions(run?.TestDefinitions?.UnitTest ?? []);
 
   const results: TestResult[] = (Array.isArray(rawResults) ? rawResults : [rawResults])
     .filter((r): r is TrxUnitTestResultNode => Boolean(r && r["@_testName"] !== undefined))
-    .map((r) => toTestResult(r));
+    .map((r) => toTestResult(r, definitions, options?.projectDir));
 
   const counters = parseCounters(run?.ResultSummary?.Counters);
   const totals = reconcileTrxTotals(counters, results);
@@ -145,7 +191,40 @@ function optionalAttr(value: string | undefined): string | undefined {
   return trimmed ? trimmed : undefined;
 }
 
-function toTestResult(r: TrxUnitTestResultNode): TestResult {
+interface IndexedMethod {
+  className: string;
+  method: string;
+  codeBase?: string;
+}
+
+function indexTestDefinitions(units: readonly TrxUnitTestNode[]): Map<string, IndexedMethod | "contradictory"> {
+  const methods = new Map<string, IndexedMethod | "contradictory">();
+  for (const unit of units) {
+    const id = optionalAttr(unit["@_id"]);
+    const methodNode = unit.TestMethod;
+    const className = optionalAttr(methodNode?.["@_className"]);
+    const method = optionalAttr(methodNode?.["@_name"]);
+    if (!id || !className || !method) {
+      continue;
+    }
+    const next: IndexedMethod = { className, method, codeBase: optionalAttr(methodNode?.["@_codeBase"]) };
+    const existing = methods.get(id);
+    if (!existing) {
+      methods.set(id, next);
+      continue;
+    }
+    if (existing === "contradictory" || existing.className !== next.className || existing.method !== next.method) {
+      methods.set(id, "contradictory");
+    }
+  }
+  return methods;
+}
+
+function toTestResult(
+  r: TrxUnitTestResultNode,
+  definitions: Map<string, IndexedMethod | "contradictory">,
+  projectDir: string | undefined,
+): TestResult {
   const result: TestResult = {
     testName: String(r["@_testName"]),
     outcome: normalizeOutcome(r["@_outcome"]),
@@ -160,7 +239,32 @@ function toTestResult(r: TrxUnitTestResultNode): TestResult {
   if (testId) {
     result.testId = testId;
   }
+  const joined = testId ? definitions.get(testId) : undefined;
+  if (!joined) {
+    result.joinIssue = "join-missing";
+    return result;
+  }
+  if (joined === "contradictory") {
+    result.joinIssue = "join-contradictory";
+    return result;
+  }
+  const compiled: CompiledIdentity = { className: joined.className, method: joined.method };
+  if (joined.codeBase) {
+    compiled.assemblyInProject = codeBaseInsideProject(joined.codeBase, projectDir);
+  }
+  result.compiled = compiled;
   return result;
+}
+
+function codeBaseInsideProject(codeBase: string, projectDir: string | undefined): boolean | undefined {
+  if (!projectDir) {
+    return undefined;
+  }
+  const relative = path.relative(projectDir, codeBase);
+  if (!relative || relative.startsWith("..") || path.isAbsolute(relative)) {
+    return false;
+  }
+  return true;
 }
 
 function normalizeOutcome(outcome: unknown): TestOutcome {

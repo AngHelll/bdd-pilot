@@ -6,6 +6,17 @@ Versioning: [Semver](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.86.0] — 2026-11-30
+
+### Changed
+- **Verified results** — A pass, fail, or skip icon is shown only when the accepted report identifies one Reqnroll scenario, including the example cells when the scenario is an outline. A matching name is not enough. Results that cannot be tied to one scenario stay out of the verified icons.
+- **Accepted counts** — The pass, fail, and skip totals stay the counts from the accepted report. They are not reduced to the scenarios that could be identified.
+- **Reload** — Reopening the project restores the saved verdict. It does not read the TRX again. If the feature text no longer matches that verdict, verified icons are not painted onto the current text.
+- **Rerun** — Failed is repeated only for scenarios that verdict identified. A display name, an opaque filter, or an example row whose cells changed is not run again as that failure. The same line and row number are not enough when the cells changed.
+- **Uncertainty** — A result that cannot be tied to one scenario is not shown as a verified pass or fail. Test Explorer still has to close a started item; that close is not a verified skip.
+- **Older runs** — A saved run from before this version stays readable. A name-only row is not promoted to a verified scenario, and it is not repeated as one.
+- **Public run API** — `apiVersion` stays 1. The verdict stays inside Pilot. `getLastRun()`, `getRunHistory()`, and the completion events do not gain fields.
+
 ## [1.85.0] — 2026-11-30
 
 ### Changed

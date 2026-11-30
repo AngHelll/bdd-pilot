@@ -1,20 +1,16 @@
 import * as path from "path";
 import { tagsMatch, groupByTag } from "../gherkin/groupByTag";
 import { DomainGroup, FeatureInfo, OutlineExample, ScenarioInfo } from "../gherkin/model";
-import { effectiveScenarioTags } from "../gherkin/tags";
 import { trace } from "../observability/lifecycleTrace";
-import { attributeMatchedLeaves, leavesMatchedByName } from "../results/resultAttribution";
-import {
-  findOutlineExampleMatchInFeature,
-  matchesScenarioInFeature,
-} from "../results/scenarioMatch";
 import { FilterMappingConfig } from "./filterMapping";
 import { appendMtpFilterArgs } from "./mtpFilter";
-import { outlineRowKey, scenarioKey } from "./runScope";
 import { RunTarget } from "./runTarget";
 import { DotnetTestRunner } from "./testRunner";
 import { RunHistoryEntry } from "../results/runHistory";
 import { UnifiedSummary } from "../results/resultLoader";
+import { demonstratedScenarios, ReconciliationReport } from "../results/reconciliation";
+import { fingerprintRow } from "../results/rowIdentity";
+import { ScenarioRunRecord } from "../results/runHistory";
 
 /**
  * Why a rerun cannot start. `no-failure` is the only reason that means the
@@ -87,6 +83,8 @@ export interface RerunFinishInput {
   mtpMode: "legacy" | "resolved";
   targets: RunTarget[];
   domains: DomainGroup[];
+  /** When present, the slot comes from this verdict and not from a name match. */
+  report?: ReconciliationReport;
 }
 
 /**
@@ -114,7 +112,13 @@ export function assessRerunFinish(input: RerunFinishInput): RerunInstall {
   if (input.publication !== "accepted" || !input.summary) {
     return { action: "replace", slot: { status: "blocked", reason: "not-accepted" } };
   }
-  return { action: "replace", slot: slotFromAccepted(input, input.summary) };
+  if (input.summary.failed === 0) {
+    return { action: "replace", slot: { status: "empty" } };
+  }
+  if (input.report) {
+    return { action: "replace", slot: slotFromReport(input) };
+  }
+  return { action: "replace", slot: { status: "blocked", reason: "partial-attribution" } };
 }
 
 export function decideSessionRerun(input: {
@@ -187,6 +191,9 @@ export function decideHistoryRerun(input: {
   }
   if (failed.length === 0) {
     return { kind: "unavailable", reason: "no-stored-filter" };
+  }
+  if (input.entry.attribution === "reconciliation-v1") {
+    return decideReconciledHistory(input.entry, failed, input.domains);
   }
   const targets: RunTarget[] = [];
   for (const record of failed) {
@@ -286,322 +293,67 @@ export function opaqueReplayCompatible(filter: string, runner: DotnetTestRunner)
   return args.length > 0;
 }
 
-type FailureRecovery =
-  | { status: "target"; target: RunTarget }
-  | { status: "missing" }
-  | { status: "ambiguous" }
-  | { status: "outline-unknown" };
-
-/**
- * Recover a failed result inside the invocation that produced it.
- * `kind: "all"` searches the snapshot that ran. A feature, domain, or tag
- * searches only its members. An outline row stays a row. A scenario match
- * that cannot name one Examples row is not promoted to the whole scenario.
- */
-function recoverFailureTarget(
-  targets: RunTarget[],
-  testName: string,
-  domains: DomainGroup[],
-  mapping: FilterMappingConfig,
-): FailureRecovery {
-  const searchable = searchDomains(targets, domains);
-  const leaves = leavesMatchedByName(searchable, testName, mapping);
-  const decision = attributeMatchedLeaves(testName, leaves, mapping);
-  if (decision.writeKeys.length === 1 && decision.withheldKeys.length === 0) {
-    const target = targetFromKey(searchable, decision.writeKeys[0]!);
-    return target ? { status: "target", target } : { status: "missing" };
+function slotFromReport(input: RerunFinishInput): RerunSlot {
+  const report = input.report;
+  if (!report || (report.evidence !== "accepted-trx" && report.evidence !== "accepted-cucumber")) {
+    return { status: "blocked", reason: "partial-attribution" };
   }
-  if (decision.withheldKeys.length > 0 || decision.writeKeys.length > 1) {
-    return { status: "ambiguous" };
+  const failed = demonstratedScenarios(report).filter((scenario) => scenario.outcome === "failed");
+  if (report.counts.failed > failed.length || report.items.some((item) => item.outcome === "failed" && !isPublishedFailure(item))) {
+    return { status: "blocked", reason: "partial-attribution" };
   }
-  if (outlineMatchedWithoutRow(searchable, testName, mapping)) {
-    return { status: "outline-unknown" };
-  }
-  return { status: "missing" };
-}
-
-function searchDomains(targets: RunTarget[], domains: DomainGroup[]): DomainGroup[] {
-  if (targets.length === 0 || targets.some((target) => target.kind === "all")) {
-    return domains;
-  }
-  const byFeature = new Map<string, { feature: FeatureInfo; scenarios: Map<string, ScenarioInfo> }>();
-  for (const item of scenariosInScope(targets, domains)) {
-    const feature = featureInDomains(domains, item.feature);
-    const featureId = `${normalizeFeaturePath(feature.filePath)}:${feature.name}`;
-    let bucket = byFeature.get(featureId);
-    if (!bucket) {
-      bucket = { feature: { ...feature, scenarios: [] }, scenarios: new Map() };
-      byFeature.set(featureId, bucket);
-    }
-    const scenario = scenarioOnFeature(feature, item.scenario);
-    const narrowed = item.onlyRow ? scenarioWithRow(scenario, item.onlyRow) : scenario;
-    if (!narrowed) {
-      continue;
-    }
-    const scenarioId = `${narrowed.line}:${narrowed.name}`;
-    const existing = bucket.scenarios.get(scenarioId);
-    if (!existing || !item.onlyRow) {
-      bucket.scenarios.set(scenarioId, narrowed);
-      continue;
-    }
-    bucket.scenarios.set(scenarioId, mergeExample(existing, narrowed));
-  }
-  return [
-    {
-      name: "invocation",
-      features: [...byFeature.values()].map((bucket) => ({
-        ...bucket.feature,
-        scenarios: [...bucket.scenarios.values()],
-      })),
-    },
-  ];
-}
-
-interface ScopedScenario {
-  feature: FeatureInfo;
-  scenario: ScenarioInfo;
-  onlyRow?: OutlineExample;
-}
-
-function scenariosInScope(targets: RunTarget[], domains: DomainGroup[]): ScopedScenario[] {
-  const scoped: ScopedScenario[] = [];
-  for (const target of targets) {
-    if (target.kind === "domain") {
-      for (const feature of target.group.features) {
-        const current = featureInDomains(domains, feature);
-        for (const scenario of current.scenarios) {
-          scoped.push({ feature: current, scenario });
-        }
-      }
-    } else if (target.kind === "feature") {
-      const feature = featureInDomains(domains, target.feature);
-      for (const scenario of feature.scenarios) {
-        scoped.push({ feature, scenario });
-      }
-    } else if (target.kind === "scenario") {
-      const feature = featureInDomains(domains, target.feature);
-      scoped.push({ feature, scenario: scenarioOnFeature(feature, target.scenario) });
-    } else if (target.kind === "outlineRow") {
-      const feature = featureInDomains(domains, target.feature);
-      scoped.push({
-        feature,
-        scenario: scenarioOnFeature(feature, target.scenario),
-        onlyRow: target.example,
-      });
-    } else if (target.kind === "tag") {
-      for (const domain of domains) {
-        for (const feature of domain.features) {
-          for (const scenario of feature.scenarios) {
-            if (effectiveScenarioTags(feature, scenario).some((tag) => tagsMatch(tag, target.tag))) {
-              scoped.push({ feature, scenario });
-            }
-          }
-        }
-      }
-    }
-  }
-  return scoped;
-}
-
-function featureInDomains(domains: DomainGroup[], feature: FeatureInfo): FeatureInfo {
-  const wanted = normalizeFeaturePath(feature.filePath);
-  for (const domain of domains) {
-    const found = domain.features.find(
-      (item) => normalizeFeaturePath(item.filePath) === wanted && item.name === feature.name,
-    );
-    if (found) {
-      return found;
-    }
-  }
-  return feature;
-}
-
-function scenarioOnFeature(feature: FeatureInfo, scenario: ScenarioInfo): ScenarioInfo {
-  return (
-    feature.scenarios.find((item) => item.line === scenario.line && item.name === scenario.name) ??
-    scenario
-  );
-}
-
-function scenarioWithRow(scenario: ScenarioInfo, row: OutlineExample): ScenarioInfo | undefined {
-  const example = (scenario.examples ?? []).find((item) => sameExample(item, row));
-  if (!example) {
-    return undefined;
-  }
-  return { ...scenario, isOutline: true, examples: [example] };
-}
-
-function mergeExample(existing: ScenarioInfo, incoming: ScenarioInfo): ScenarioInfo {
-  const examples = [...(existing.examples ?? [])];
-  for (const row of incoming.examples ?? []) {
-    if (!examples.some((item) => sameExample(item, row))) {
-      examples.push(row);
-    }
-  }
-  return { ...existing, isOutline: true, examples };
-}
-
-function targetFromKey(domains: DomainGroup[], key: string): RunTarget | undefined {
-  for (const domain of domains) {
-    for (const feature of domain.features) {
-      for (const scenario of feature.scenarios) {
-        if (scenario.examples && scenario.examples.length > 0) {
-          for (const example of scenario.examples) {
-            if (outlineRowKey(feature, scenario, example.rowIndex) === key) {
-              return { kind: "outlineRow", feature, scenario, example };
-            }
-          }
-          continue;
-        }
-        if (scenarioKey(feature, scenario) === key) {
-          return { kind: "scenario", feature, scenario };
-        }
-      }
-    }
-  }
-  return undefined;
-}
-
-function outlineMatchedWithoutRow(
-  domains: DomainGroup[],
-  testName: string,
-  mapping: FilterMappingConfig,
-): boolean {
-  for (const domain of domains) {
-    for (const feature of domain.features) {
-      for (const scenario of feature.scenarios) {
-        const examples = scenario.examples ?? [];
-        if (!scenario.isOutline && examples.length === 0) {
-          continue;
-        }
-        if (!matchesScenarioInFeature(testName, feature, scenario, mapping)) {
-          continue;
-        }
-        if (!findOutlineExampleMatchInFeature(testName, feature, scenario, examples, mapping)) {
-          return true;
-        }
-      }
-    }
-  }
-  return false;
-}
-
-function slotFromAccepted(input: RerunFinishInput, summary: UnifiedSummary): RerunSlot {
-  if (!resultsAreConsistent(summary)) {
-    return { status: "blocked", reason: "incomplete-results" };
-  }
-  const failedRows = summary.results.filter((row) => row.outcome === "failed");
-  if (failedRows.length === 0) {
+  if (failed.length === 0) {
     return { status: "empty" };
   }
   const projectKey = presentKey(input.projectKey);
   if (!projectKey) {
     return { status: "blocked", reason: "project-missing" };
   }
-  const matched: RunTarget[] = [];
-  let missed = 0;
-  let ambiguous = 0;
-  let unpinned = 0;
-  for (const row of failedRows) {
-    const recovered = recoverFailureTarget(input.targets, row.testName, input.domains, input.mapping);
-    if (recovered.status === "target") {
-      matched.push(recovered.target);
-    } else if (recovered.status === "ambiguous") {
-      ambiguous += 1;
-    } else if (recovered.status === "outline-unknown") {
-      unpinned += 1;
-    } else {
-      missed += 1;
-    }
+  const targets = targetsFromDemonstrated(failed, input.domains);
+  if (!targets) {
+    return { status: "blocked", reason: "target-missing" };
   }
-  if (ambiguous > 0) {
-    return { status: "blocked", reason: "target-ambiguous" };
-  }
-  if (unpinned > 0 && matched.length === 0 && missed === 0) {
-    return { status: "blocked", reason: "outline-unknown" };
-  }
-  if (unpinned > 0 || (missed > 0 && matched.length > 0)) {
-    return { status: "blocked", reason: "partial-attribution" };
-  }
-  if (missed === 0) {
-    return {
-      status: "ready",
-      record: { kind: "intent", projectKey, targets: dedupeTargets(matched) },
-    };
-  }
-  const opaque = opaqueRecord(input, summary, projectKey);
-  if (opaque.kind === "ready") {
-    return { status: "ready", record: opaque.record };
-  }
-  return { status: "blocked", reason: opaque.reason };
+  return { status: "ready", record: { kind: "intent", projectKey, targets } };
 }
 
-function opaqueRecord(
-  input: RerunFinishInput,
-  summary: UnifiedSummary,
-  projectKey: string,
-): { kind: "ready"; record: StoredRerun } | { kind: "blocked"; reason: RerunUnavailableReason } {
-  const raw = input.rawFilter?.trim() ?? "";
-  const executed = input.executedFilter?.trim() ?? "";
-  if (!raw) {
-    return {
-      kind: "blocked",
-      reason: input.rawFilter !== undefined ? "empty-filter" : "no-stored-filter",
-    };
-  }
-  if (!executed || executed !== raw) {
-    return { kind: "blocked", reason: "no-stored-filter" };
-  }
-  if (!everyRecordedResultFailed(summary)) {
-    return { kind: "blocked", reason: "incomplete-results" };
-  }
-  if (input.mtpMode === "resolved" || !opaqueReplayCompatible(executed, input.runner)) {
-    return { kind: "blocked", reason: "mtp-incompatible" };
-  }
-  return {
-    kind: "ready",
-    record: {
-      kind: "opaque",
-      projectKey,
-      runner: input.runner,
-      mapping: copyMapping(input.mapping),
-      filter: executed,
-    },
-  };
+function isPublishedFailure(item: { attribution: string; scope: string; outcome?: string }): boolean {
+  return item.attribution === "demonstrated" && item.scope === "in-scope" && item.outcome === "failed";
 }
 
-function everyRecordedResultFailed(summary: UnifiedSummary): boolean {
-  if (summary.results.length === 0 || summary.failed < 1) {
-    return false;
+function decideReconciledHistory(
+  entry: RunHistoryEntry,
+  failed: ScenarioRunRecord[],
+  domains: DomainGroup[],
+): RerunDecision {
+  if (entry.failed > failed.length || entry.reconciliation?.residue.some((item) => item.outcome === "failed")) {
+    return { kind: "unavailable", reason: "partial-attribution" };
   }
-  if (summary.passed !== 0 || summary.skipped !== 0 || summary.failed !== summary.total) {
-    return false;
+  const targets = targetsFromDemonstrated(failed, domains);
+  if (!targets) {
+    return { kind: "unavailable", reason: "target-missing" };
   }
-  return summary.results.every((row) => row.outcome === "failed");
+  return { kind: "resolved-intent", targets };
 }
 
-function resultsAreConsistent(summary: UnifiedSummary): boolean {
-  if (summary.results.length !== summary.total) {
-    return false;
-  }
-  if (summary.passed + summary.failed + summary.skipped !== summary.total) {
-    return false;
-  }
-  const counted = { passed: 0, failed: 0, skipped: 0 };
-  for (const row of summary.results) {
-    if (row.outcome === "unknown") {
-      return false;
+function targetsFromDemonstrated(failed: readonly ScenarioRunRecord[], domains: DomainGroup[]): RunTarget[] | undefined {
+  const targets: RunTarget[] = [];
+  for (const record of failed) {
+    const hits = distinctScenarios(findScenarios(domains, record.featurePath, record.scenarioLine, record.scenarioName));
+    if (hits.length !== 1) {
+      return undefined;
     }
-    if (row.outcome !== "passed" && row.outcome !== "failed" && row.outcome !== "skipped") {
-      return false;
+    const hit = hits[0]!;
+    if (record.rowIndex !== undefined || hit.scenario.isOutline || (hit.scenario.examples?.length ?? 0) > 0) {
+      const example = hit.scenario.examples?.find((candidate) => candidate.rowIndex === record.rowIndex);
+      if (!example || !record.rowFingerprint || fingerprintRow(example.headers, example.values) !== record.rowFingerprint) {
+        return undefined;
+      }
+      targets.push({ kind: "outlineRow", feature: hit.feature, scenario: hit.scenario, example });
+      continue;
     }
-    counted[row.outcome] += 1;
+    targets.push({ kind: "scenario", feature: hit.feature, scenario: hit.scenario });
   }
-  return (
-    counted.passed === summary.passed &&
-    counted.failed === summary.failed &&
-    counted.skipped === summary.skipped
-  );
+  return targets;
 }
 
 function projectRelation(
@@ -801,41 +553,3 @@ function sameMapping(left: FilterMappingConfig, right: FilterMappingConfig): boo
   );
 }
 
-function copyMapping(mapping: FilterMappingConfig): FilterMappingConfig {
-  return {
-    featureClassSuffix: mapping.featureClassSuffix,
-    tagTraitName: mapping.tagTraitName,
-    outlineRowFilter: mapping.outlineRowFilter,
-  };
-}
-
-function dedupeTargets(targets: RunTarget[]): RunTarget[] {
-  const seen = new Set<string>();
-  const unique: RunTarget[] = [];
-  for (const target of targets) {
-    const key = targetKey(target);
-    if (seen.has(key)) {
-      continue;
-    }
-    seen.add(key);
-    unique.push(target);
-  }
-  return unique;
-}
-
-function targetKey(target: RunTarget): string {
-  switch (target.kind) {
-    case "all":
-      return "all";
-    case "domain":
-      return `domain:${target.group.name}`;
-    case "feature":
-      return `feature:${normalizeFeaturePath(target.feature.filePath)}:${target.feature.name}`;
-    case "scenario":
-      return `scenario:${normalizeFeaturePath(target.feature.filePath)}:${target.feature.name}:${target.scenario.line}:${target.scenario.name}`;
-    case "outlineRow":
-      return `row:${normalizeFeaturePath(target.feature.filePath)}:${target.feature.name}:${target.scenario.line}:${target.scenario.name}:${target.example.rowIndex}:${target.example.headers.join("\0")}:${target.example.values.join("\0")}`;
-    case "tag":
-      return `tag:${target.tag.toLowerCase()}`;
-  }
-}

@@ -44,7 +44,7 @@ export function loadRunResults(
   trxPath?: string,
   context?: LoadRunResultsContext,
 ): ResultAcceptance {
-  const trx = interpretTrx(trxPath);
+  const trx = interpretTrx(trxPath, projectDir);
   const cucumber = findAndParseCucumber(projectDir);
   const decision = acceptResultArtifacts({
     context: {
@@ -71,7 +71,7 @@ export function acceptedSummary(decision: ResultAcceptance): UnifiedSummary | un
   return decision.decision === "accept" ? decision.summary : undefined;
 }
 
-function interpretTrx(trxPath?: string): TrxInterpretation {
+function interpretTrx(trxPath: string | undefined, projectDir: string): TrxInterpretation {
   if (!trxPath) {
     return { state: "absent" };
   }
@@ -80,7 +80,7 @@ function interpretTrx(trxPath?: string): TrxInterpretation {
   }
   const mtimeMs = fileStamp(trxPath);
   try {
-    const summary = parseTrx(fs.readFileSync(trxPath, "utf8"));
+    const summary = parseTrx(fs.readFileSync(trxPath, "utf8"), { projectDir });
     if (summary.total > 0) {
       return { state: "ok", path: trxPath, mtimeMs, summary };
     }

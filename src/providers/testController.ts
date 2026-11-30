@@ -29,16 +29,9 @@ import { createInvocationTiming, ensureListTestsRecorded } from "../core/results
 import { PostRunFeedbackRequest } from "../core/feedback/postRunFeedback";
 import { writeRunTerminal } from "../activation/runTerminal";
 import { identityForExecutedTarget } from "../activation/projectIdentity";
-import {
-  attributeMatchedLeaves,
-  leavesMatchedByName,
-  projectAttributedResults,
-} from "../core/results/resultAttribution";
+import { ReconciliationReport } from "../core/results/reconciliation";
+import { applyVerdictToStore, verdictProjection } from "../core/results/reconciliationPaint";
 import { appendSkipReasonToDescription, SkipReason } from "../core/results/skipReason";
-import {
-  resolveCanceledLeafOutcome,
-  skipReasonForTrxOutcome,
-} from "../core/results/testRunApply";
 import { TestOutcome } from "../core/results/trxParser";
 import { analyzeDotnetOutput, AnalyzeDotnetOutputOptions } from "../core/diagnostics/analyzer";
 import { classifyRunCompletion, RunCompletionKind } from "../core/diagnostics/runOutcomeClass";
@@ -84,6 +77,7 @@ export interface ProjectContext {
 export interface ResultsAppliedContext {
   targets: RunTarget[];
   canceled: boolean;
+  reconciliation?: ReconciliationReport;
 }
 
 export interface ControllerDeps {
@@ -123,6 +117,7 @@ export interface ManagedController {
     summary: UnifiedSummary | undefined,
     completionKind: RunCompletionKind,
     outputBuffer: string,
+    reconciliation?: ReconciliationReport,
   ): void;
 }
 
@@ -572,9 +567,10 @@ export function createManagedController(deps: ControllerDeps): ManagedController
           exitCode: result.exitCode,
           domains: runDomains,
           startedAt: result.startedAt,
+          reconciliation: result.reconciliation,
         });
         if (result.summary) {
-          deps.onResultsApplied?.(result.summary, { targets, canceled: true });
+          deps.onResultsApplied?.(result.summary, { targets, canceled: true, reconciliation: result.reconciliation });
         }
         commitEvidence(result);
         deps.onPostRunFeedback?.({
@@ -632,9 +628,10 @@ export function createManagedController(deps: ControllerDeps): ManagedController
         exitCode: result.exitCode,
         domains: runDomains,
         startedAt: result.startedAt,
+        reconciliation: result.reconciliation,
       });
       if (result.summary) {
-        deps.onResultsApplied?.(result.summary, { targets, canceled: false });
+        deps.onResultsApplied?.(result.summary, { targets, canceled: false, reconciliation: result.reconciliation });
       }
       commitEvidence(result);
 
@@ -673,6 +670,7 @@ export function createManagedController(deps: ControllerDeps): ManagedController
     summary: UnifiedSummary | undefined,
     completionKind: RunCompletionKind,
     outputBuffer: string,
+    reconciliation?: ReconciliationReport,
   ): void {
     const pending = pendingDebugRun;
     pendingDebugRun = undefined;
@@ -697,6 +695,7 @@ export function createManagedController(deps: ControllerDeps): ManagedController
         exitCode: 0,
         domains: pending.domains,
         startedAt: pending.startedAt,
+        reconciliation,
       });
     } else {
       const msg = buildInfraTestMessage(outputBuffer, deps.getAnalyzeOptions(), completionKind);
@@ -862,34 +861,19 @@ function applyLiveTestRunResult(
   domains: DomainGroup[],
   startedAt?: number,
 ): void {
-  const decision = attributeMatchedLeaves(event.testName, leavesMatchedByName(domains, event.testName));
-  const write = new Set(decision.writeKeys);
-  for (const item of scenarioItems) {
-    const data = itemData.get(item);
-    if (data?.kind !== "scenario" && data?.kind !== "outlineRow") {
-      continue;
-    }
-    const key =
-      data.kind === "outlineRow"
-        ? outlineRowKey(data.feature, data.scenario, data.example.rowIndex)
-        : scenarioKey(data.feature, data.scenario);
-    if (!write.has(key)) {
-      continue;
-    }
-    storeOutcomeForItem(outcomeStore, data, event.outcome);
-    updateLeafItemDescription(item, data, outcomeStore, display, locale);
-    switch (event.outcome) {
-      case "passed":
-        run.passed(item);
-        break;
-      case "failed":
-        run.failed(item, runService.buildFailureMessage(projectDir, undefined, startedAt));
-        break;
-      default:
-        run.skipped(item);
-        break;
-    }
-  }
+  // Stdout names are provisional. The Test Explorer API cannot retract a passed
+  // item, so only the final verdict ends a started item.
+  void run;
+  void scenarioItems;
+  void itemData;
+  void event;
+  void projectDir;
+  void runService;
+  void outcomeStore;
+  void locale;
+  void display;
+  void domains;
+  void startedAt;
 }
 
 function buildInfraTestMessage(
@@ -925,6 +909,7 @@ interface ApplyRunResultsOptions {
   exitCode: number | null;
   domains: DomainGroup[];
   startedAt?: number;
+  reconciliation?: ReconciliationReport;
 }
 
 function applyRunResults(opts: ApplyRunResultsOptions): void {
@@ -947,9 +932,10 @@ function applyRunResults(opts: ApplyRunResultsOptions): void {
     return;
   }
 
-  const projection = opts.summary
-    ? projectAttributedResults(opts.summary.results, opts.domains)
-    : undefined;
+  if (opts.reconciliation) {
+    applyVerdictToStore(opts.outcomeStore, opts.reconciliation);
+  }
+  const projection = opts.reconciliation ? verdictProjection(opts.reconciliation) : undefined;
   for (const item of opts.scenarioItems) {
     applyLeafRunResult(item, opts, projection);
   }
@@ -958,7 +944,7 @@ function applyRunResults(opts: ApplyRunResultsOptions): void {
 function applyLeafRunResult(
   item: vscode.TestItem,
   opts: ApplyRunResultsOptions,
-  projection: ReturnType<typeof projectAttributedResults<UnifiedSummary["results"][number]>> | undefined,
+  projection: ReturnType<typeof verdictProjection> | undefined,
 ): void {
   const data = opts.itemData.get(item);
   if (data?.kind !== "scenario" && data?.kind !== "outlineRow") {
@@ -967,41 +953,15 @@ function applyLeafRunResult(
   }
 
   const storedKey = outlineOrScenarioKey(data);
-  if (projection?.withheld.has(storedKey) && !projection.byKey.has(storedKey)) {
-    return;
-  }
-  const match = projection?.byKey.get(storedKey);
-
-  if (match) {
-    applyMatchedOutcomeToRun(item, data, match, opts);
-    return;
-  }
-
-  const storedOutcome = opts.outcomeStore.get(storedKey);
-  const storedDuration = opts.outcomeStore.getDuration(storedKey);
-  const storedError = opts.outcomeStore.getErrorMessage(storedKey);
-
-  if (storedOutcome && storedOutcome !== "unknown") {
-    applyStoredOutcomeToRun(
-      item,
-      data,
-      storedOutcome,
-      storedDuration,
-      storedError,
-      opts,
-      opts.canceled ? "canceled" : "not_in_trx",
-    );
-    return;
-  }
-
-  if (opts.canceled) {
-    opts.run.skipped(item);
-    setSkippedDescription(item, data, opts, "canceled");
+  const verified = projection?.verified.get(storedKey);
+  if (verified?.outcome && verified.outcome !== "unknown") {
+    applyMatchedOutcomeToRun(item, data, { outcome: verified.outcome, durationMs: verified.durationMs, errorMessage: verified.errorMessage }, opts);
     return;
   }
 
   opts.run.skipped(item);
-  setSkippedDescription(item, data, opts, "not_in_trx");
+  const note = projection?.notes.get(storedKey);
+  item.description = note ? `Not verified (${note})` : item.description;
 }
 
 function outlineOrScenarioKey(data: TestExplorerItemData): string {
@@ -1040,46 +1000,6 @@ function applyMatchedOutcomeToRun(
     default:
       opts.run.skipped(item);
       setSkippedDescription(item, data, opts, "runner_skipped");
-      return;
-  }
-  updateLeafItemDescription(item, data, opts.outcomeStore, opts.display, opts.locale);
-}
-
-function applyStoredOutcomeToRun(
-  item: vscode.TestItem,
-  data: TestExplorerItemData,
-  outcome: TestOutcome,
-  durationMs: number | undefined,
-  errorMessage: string | undefined,
-  opts: ApplyRunResultsOptions,
-  skipReason: SkipReason,
-): void {
-  const resolved = resolveCanceledLeafOutcome(outcome);
-  if (resolved === "pending") {
-    opts.run.skipped(item);
-    setSkippedDescription(item, data, opts, skipReason);
-    return;
-  }
-
-  switch (resolved) {
-    case "passed":
-      opts.run.passed(item, durationMs);
-      break;
-    case "failed":
-      opts.run.failed(
-        item,
-        opts.runService.buildFailureMessage(opts.projectDir, errorMessage, opts.startedAt),
-        durationMs,
-      );
-      break;
-    default:
-      opts.run.skipped(item);
-      setSkippedDescription(
-        item,
-        data,
-        opts,
-        skipReasonForTrxOutcome(outcome, opts.canceled, false) ?? skipReason,
-      );
       return;
   }
   updateLeafItemDescription(item, data, opts.outcomeStore, opts.display, opts.locale);

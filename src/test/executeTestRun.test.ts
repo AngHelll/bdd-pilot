@@ -220,11 +220,9 @@ describe("executeTestRun", () => {
     assert.strictEqual(result.canceled, false);
     assert.strictEqual(result.summary?.passed, 1);
     assert.strictEqual(result.summary?.source, "trx");
-    assert.strictEqual(result.matchedScenarios.length, 1);
-    assert.strictEqual(result.matchedScenarios[0].scenarioName, "Place order");
-    assert.strictEqual(result.matchedScenarios[0].scenarioLine, 12);
-    assert.strictEqual(result.matchedScenarios[0].outcome, "passed");
-    assert.strictEqual(result.matchedScenarios[0].durationMs, 1250);
+    assert.strictEqual(result.matchedScenarios.length, 0);
+    assert.strictEqual(result.reconciliation?.counts.passed, 1);
+    assert.ok(result.reconciliation?.items.some((item) => item.attribution === "unattributed"));
     assert.ok(result.outputBuffer.includes("password=***REDACTED***"));
     assert.ok(!result.outputBuffer.includes("stdout-secret"));
     assert.ok(!result.outputBuffer.includes(envSecret));
@@ -253,10 +251,11 @@ describe("executeTestRun", () => {
     assert.strictEqual(result.exitCode, 1);
     assert.strictEqual(result.summary?.failed, 1);
     assert.strictEqual(result.summary?.results[0].errorMessage, raw);
-    assert.strictEqual(result.matchedScenarios.length, 1);
-    assert.strictEqual(result.matchedScenarios[0].outcome, "failed");
-    assert.strictEqual(result.matchedScenarios[0].durationMs, 500);
-    assert.strictEqual(result.matchedScenarios[0].errorMessage, raw);
+    assert.strictEqual(result.matchedScenarios.length, 0);
+    const observed = result.reconciliation?.items.find((item) => item.displayName === "OrdersFeature.PlaceOrder");
+    assert.strictEqual(observed?.outcome, "failed");
+    assert.strictEqual(observed?.durationMs, 500);
+    assert.strictEqual(observed?.errorMessage, raw);
   });
 
   it("returns cancellation with no summary when the run aborts before results", async () => {
@@ -316,8 +315,8 @@ describe("executeTestRun", () => {
     assert.strictEqual(result.liveState.passed, 1);
     assert.strictEqual(result.summary?.failed, 1);
     assert.strictEqual(result.summary?.results[0].durationMs, 500);
-    assert.strictEqual(result.matchedScenarios[0].outcome, "failed");
-    assert.strictEqual(result.matchedScenarios[0].durationMs, 500);
+    assert.strictEqual(result.matchedScenarios.length, 0);
+    assert.strictEqual(result.reconciliation?.counts.failed, 1);
   });
 
   it("falls back to unmatched rows when no result matches a target", async () => {
@@ -338,11 +337,11 @@ describe("executeTestRun", () => {
 
     assert.strictEqual(result.summary?.results.length, 1);
     assert.strictEqual(result.summary?.results[0].errorMessage, "CLIENT_SECRET=unmatched-raw-secret");
-    assert.strictEqual(result.matchedScenarios.length, 1);
-    assert.strictEqual(result.matchedScenarios[0].featurePath, "");
-    assert.strictEqual(result.matchedScenarios[0].scenarioLine, 0);
-    assert.strictEqual(result.matchedScenarios[0].scenarioName, "HelperTests.TotallyDifferent");
-    assert.strictEqual(result.matchedScenarios[0].errorMessage, "CLIENT_SECRET=unmatched-raw-secret");
+    assert.deepStrictEqual(result.matchedScenarios, []);
+    const unbound = result.reconciliation?.items.find((item) => item.displayName === "HelperTests.TotallyDifferent");
+    assert.strictEqual(unbound?.attribution, "unattributed");
+    assert.strictEqual(unbound?.featurePath, undefined);
+    assert.strictEqual(unbound?.errorMessage, "CLIENT_SECRET=unmatched-raw-secret");
   });
 
   it("keeps only matched rows when at least one result matches", async () => {
@@ -371,9 +370,12 @@ describe("executeTestRun", () => {
 
     assert.strictEqual(result.summary?.results.length, 2);
     assert.strictEqual(result.summary?.results[1].errorMessage, "CLIENT_SECRET=other-raw-secret");
-    assert.strictEqual(result.matchedScenarios.length, 1);
-    assert.strictEqual(result.matchedScenarios[0].scenarioName, "Place order");
-    assert.strictEqual(result.matchedScenarios[0].errorMessage, "assertion failed");
+    assert.deepStrictEqual(result.matchedScenarios, []);
+    assert.strictEqual(result.reconciliation?.counts.failed, 2);
+    assert.strictEqual(
+      result.reconciliation?.items.filter((item) => item.attribution === "unattributed").length,
+      2,
+    );
   });
 
   it("sends the outline row filter and matches the parent scenario", async () => {
@@ -399,11 +401,8 @@ describe("executeTestRun", () => {
       script.seenFilter,
       "(FullyQualifiedName~OrdersFeature.AddItem&DisplayName~sku: %22widget%22)",
     );
-    assert.strictEqual(result.matchedScenarios.length, 1);
-    assert.strictEqual(result.matchedScenarios[0].scenarioLine, 8);
-    assert.strictEqual(result.matchedScenarios[0].scenarioName, "Add item");
-    assert.strictEqual(result.matchedScenarios[0].rowIndex, 1);
-    assert.ok(!result.matchedScenarios[0].scenarioName.includes("row"));
+    assert.deepStrictEqual(result.matchedScenarios, []);
+    assert.strictEqual(result.reconciliation?.items.some((item) => item.rowIndex === 1 && item.attribution === "demonstrated"), false);
   });
 
   it("forwards the caller AbortSignal to the runner", async () => {

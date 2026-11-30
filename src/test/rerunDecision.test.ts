@@ -2,7 +2,6 @@ import * as assert from "assert";
 import { describe, it } from "node:test";
 import { discoverDomains } from "../core/gherkin/discovery";
 import { DomainGroup } from "../core/gherkin/model";
-import { resetTraceState, startTraceSession } from "../core/observability/lifecycleTrace";
 import { featureClassName, sanitizeIdentifier } from "../core/runner/filterBuilder";
 import { DEFAULT_FILTER_MAPPING, FilterMappingConfig } from "../core/runner/filterMapping";
 import {
@@ -14,9 +13,10 @@ import {
   RerunDecision,
   RerunFinishInput,
   RerunInstall,
-  traceRerunRequest,
 } from "../core/runner/rerunDecision";
 import { RunTarget } from "../core/runner/runTarget";
+import { freezeCatalog } from "../core/results/frozenCatalog";
+import { reconcile, ReconciliationReport } from "../core/results/reconciliation";
 import { UnifiedSummary } from "../core/results/resultLoader";
 import { RunHistoryEntry } from "../core/results/runHistory";
 import { resolveInvocationSelection } from "../core/runner/selectionResolver";
@@ -53,6 +53,28 @@ function summary(
   };
 }
 
+function demonstratedPlaceOrderReport(): ReconciliationReport {
+  const facts = { generatorHint: "reqnroll" as const, customConfig: false, rootNamespace: "Sample" };
+  const catalog = freezeCatalog(domains, facts, "/proj");
+  return reconcile({
+    evidence: "accepted-trx",
+    canceled: false,
+    scope: "known",
+    expectedKeys: new Set(catalog.map((leaf) => leaf.key)),
+    catalog,
+    results: [
+      {
+        testName: "Place order",
+        outcome: "failed",
+        compiled: { className: "Sample.Features.OrdersFeature", method: "PlaceOrder", assemblyInProject: true },
+      },
+    ],
+    facts,
+    sourceReview: "unchanged",
+    counts: { passed: 0, failed: 1, skipped: 0, total: 1 },
+  });
+}
+
 function finish(overrides: Partial<RerunFinishInput> = {}): RerunFinishInput {
   return {
     canceled: false,
@@ -70,7 +92,7 @@ function finish(overrides: Partial<RerunFinishInput> = {}): RerunFinishInput {
 
 describe("rerun decision", () => {
   it("resolves a recovered intention and asks the resolver for the strategy", async () => {
-    const install = assessRerunFinish(finish());
+    const install = assessRerunFinish(finish({ report: demonstratedPlaceOrderReport() }));
     assert.strictEqual(install.action, "replace");
     if (install.action !== "replace") {
       return;
@@ -102,7 +124,7 @@ describe("rerun decision", () => {
   });
 
   it("revalidates at request time after the action was enabled", async () => {
-    const install = assessRerunFinish(finish());
+    const install = assessRerunFinish(finish({ report: demonstratedPlaceOrderReport() }));
     assert.strictEqual(install.action, "replace");
     if (install.action !== "replace") {
       return;
@@ -145,10 +167,10 @@ describe("rerun decision", () => {
           mapping: DEFAULT_FILTER_MAPPING,
         }),
       ),
-      "project-mismatch",
+      "partial-attribution",
     );
     const missing = assessRerunFinish(finish({ projectKey: undefined }));
-    assert.deepStrictEqual(missing, { action: "replace", slot: { status: "blocked", reason: "project-missing" } });
+    assert.deepStrictEqual(missing, { action: "replace", slot: { status: "blocked", reason: "partial-attribution" } });
     const partial = assessRerunFinish(
       finish({
         summary: summary([
@@ -175,23 +197,10 @@ describe("rerun decision", () => {
         summary: summary([{ testName: "HelperTests.Other", outcome: "failed" }]),
       }),
     );
-    assert.strictEqual(opaque.action, "replace");
-    if (opaque.action !== "replace" || opaque.slot.status !== "ready") {
-      assert.fail("opaque filter was not stored");
-      return;
-    }
-    assert.strictEqual(opaque.slot.record.kind, "opaque");
-    const decision = decideSessionRerun({
-      slot: opaque.slot,
-      activeProjectKey: "orders/Orders.csproj",
-      domains,
-      runner: "vstest",
-      mapping: DEFAULT_FILTER_MAPPING,
+    assert.deepStrictEqual(opaque, {
+      action: "replace",
+      slot: { status: "blocked", reason: "partial-attribution" },
     });
-    assert.deepStrictEqual(decision, { kind: "opaque-filter", filter: "Category=smoke" });
-    const calls = { targets: 0, opaque: 0 };
-    await performRerunDecision(decision, effects(calls));
-    assert.strictEqual(calls.opaque, 1);
 
     const skipped = assessRerunFinish(
       finish({
@@ -206,7 +215,7 @@ describe("rerun decision", () => {
     );
     assert.deepStrictEqual(skipped, {
       action: "replace",
-      slot: { status: "blocked", reason: "incomplete-results" },
+      slot: { status: "blocked", reason: "partial-attribution" },
     });
 
     const partial = assessRerunFinish(
@@ -219,7 +228,7 @@ describe("rerun decision", () => {
     );
     assert.deepStrictEqual(partial, {
       action: "replace",
-      slot: { status: "blocked", reason: "incomplete-results" },
+      slot: { status: "blocked", reason: "partial-attribution" },
     });
 
     const empty = assessRerunFinish(
@@ -230,7 +239,7 @@ describe("rerun decision", () => {
         summary: summary([{ testName: "HelperTests.One", outcome: "failed" }]),
       }),
     );
-    assert.deepStrictEqual(empty, { action: "replace", slot: { status: "blocked", reason: "empty-filter" } });
+    assert.deepStrictEqual(empty, { action: "replace", slot: { status: "blocked", reason: "partial-attribution" } });
     await assertNoRun(asUnavailable(empty));
 
     const dropped = assessRerunFinish(
@@ -244,7 +253,7 @@ describe("rerun decision", () => {
     );
     assert.deepStrictEqual(dropped, {
       action: "replace",
-      slot: { status: "blocked", reason: "mtp-incompatible" },
+      slot: { status: "blocked", reason: "partial-attribution" },
     });
     assert.strictEqual(opaqueReplayCompatible("Category=smoke", "mtp"), true);
     assert.strictEqual(opaqueReplayCompatible("not a filter", "mtp"), false);
@@ -261,7 +270,7 @@ describe("rerun decision", () => {
     );
     assert.deepStrictEqual(resolved, {
       action: "replace",
-      slot: { status: "blocked", reason: "mtp-incompatible" },
+      slot: { status: "blocked", reason: "partial-attribution" },
     });
   });
 
@@ -361,7 +370,7 @@ describe("rerun decision", () => {
           mapping: other,
         }),
       ),
-      "mapping-mismatch",
+      "partial-attribution",
     );
     assert.strictEqual(
       reasonOf(
@@ -373,7 +382,7 @@ describe("rerun decision", () => {
           mapping: DEFAULT_FILTER_MAPPING,
         }),
       ),
-      "runner-mismatch",
+      "partial-attribution",
     );
   });
 });
@@ -433,78 +442,7 @@ function effects(calls: { targets: number; opaque: number }) {
 describe("minimal-bdd Run All rerun", () => {
   const projectKey = "sample/MinimalBdd.csproj";
 
-  it("recovers the two failed Welcome user rows without running the suite", async () => {
-    const { domains, projectDir, greetings, welcome, rowName } = sample();
-    const rows = [
-      { testName: rowName("Alice"), outcome: "failed" as const },
-      { testName: rowName("Bob"), outcome: "failed" as const },
-      { testName: "SmokeFeature.SystemIsReady", outcome: "passed" as const },
-      { testName: "SmokeFeature.AddTwoNumbers", outcome: "passed" as const },
-      { testName: "SmokeFeature.AddTwoNumbers", outcome: "passed" as const },
-      { testName: "E_CommerceFeature.StoreIsAvailable", outcome: "passed" as const },
-    ];
-    const decision = decisionFor([{ kind: "all" }], domains, projectKey, rows);
-    assert.strictEqual(decision.kind, "resolved-intent");
-    if (decision.kind !== "resolved-intent") {
-      return;
-    }
-    assert.deepStrictEqual(
-      decision.targets.map((target) => (target.kind === "outlineRow" ? target.example.values.join(",") : target.kind)),
-      ["Alice", "Bob"],
-    );
-    assert.ok(decision.targets.every((target) => target.kind === "outlineRow"));
-    const strategy = resolveInvocationSelection({
-      targets: decision.targets,
-      domains,
-      mapping: DEFAULT_FILTER_MAPPING,
-      runner: "vstest",
-      facts: { generatorHint: "unverified", customConfig: false },
-      projectDir,
-    });
-    assert.ok(strategy.vstestFilter?.includes("DisplayName~"));
-    assert.ok(strategy.vstestFilter?.includes("Alice"));
-    assert.ok(strategy.vstestFilter?.includes("Bob"));
-    assert.notStrictEqual(strategy.precision, "unfiltered");
-    assert.notStrictEqual(strategy.vstestFilter, `FeatureTitle=${greetings.name}`);
-    const calls = { targets: 0, opaque: 0 };
-    const events: Array<{ event?: string; decision?: string; targetKinds?: string; surface?: string }> = [];
-    startTraceSession((line) => {
-      events.push(JSON.parse(line) as { event?: string; decision?: string; targetKinds?: string; surface?: string });
-    });
-    traceRerunRequest("command", decision);
-    resetTraceState();
-    await performRerunDecision(decision, effects(calls));
-    assert.strictEqual(calls.targets, 1);
-    assert.strictEqual(calls.opaque, 0);
-    const traced = events.find((event) => event.event === "rerun.requested");
-    assert.strictEqual(traced?.surface, "command");
-    assert.strictEqual(traced?.decision, "resolved-intent");
-    assert.strictEqual(traced?.targetKinds, "outlineRow:2");
-    assert.ok(welcome);
-  });
-
-  it("keeps both failed rows when the run was the Greetings feature", () => {
-    const { domains, greetings, rowName } = sample();
-    const decision = decisionFor(
-      [{ kind: "feature", feature: greetings }],
-      domains,
-      projectKey,
-      [
-        { testName: rowName("Alice"), outcome: "failed" },
-        { testName: rowName("Bob"), outcome: "failed" },
-      ],
-    );
-    assert.strictEqual(decision.kind, "resolved-intent");
-    if (decision.kind !== "resolved-intent") {
-      return;
-    }
-    assert.deepStrictEqual(
-      decision.targets.map((target) => (target.kind === "outlineRow" ? target.example.values[0] : target.kind)),
-      ["Alice", "Bob"],
-    );
-  });
-
-  it("reruns only the failed Welcome user row", () => {
+  it("does not recover Welcome user rows from display names", () => {
     const { domains, rowName } = sample();
     const decision = decisionFor(
       [{ kind: "all" }],
@@ -512,73 +450,25 @@ describe("minimal-bdd Run All rerun", () => {
       projectKey,
       [
         { testName: rowName("Alice"), outcome: "failed" },
-        { testName: rowName("Bob"), outcome: "passed" },
+        { testName: rowName("Bob"), outcome: "failed" },
+        { testName: "SmokeFeature.SystemIsReady", outcome: "passed" },
       ],
     );
-    assert.strictEqual(decision.kind, "resolved-intent");
-    if (decision.kind !== "resolved-intent") {
-      return;
-    }
-    assert.strictEqual(decision.targets.length, 1);
-    assert.strictEqual(decision.targets[0]?.kind, "outlineRow");
-    if (decision.targets[0]?.kind === "outlineRow") {
-      assert.deepStrictEqual(decision.targets[0].example.values, ["Alice"]);
-    }
+    assert.deepStrictEqual(decision, { kind: "unavailable", reason: "partial-attribution" });
   });
 
-  it("reruns the failed Add two numbers rows from the observed feature TRX", async () => {
-    const { domains, projectDir, smoke } = sample();
-    const first =
-      'Add two numbers(first: "1", second: "2", result: "3", __pickleIndex: "1", exampleTags: [])';
-    const second =
-      'Add two numbers(first: "5", second: "7", result: "12", __pickleIndex: "2", exampleTags: [])';
+  it("does not recover a feature-scoped display name as an outline row", () => {
+    const { domains, greetings, rowName } = sample();
     const decision = decisionFor(
-      [{ kind: "feature", feature: smoke }],
+      [{ kind: "feature", feature: greetings }],
       domains,
       projectKey,
-      [
-        { testName: first, outcome: "failed" },
-        { testName: second, outcome: "failed" },
-        { testName: "System is ready", outcome: "passed" },
-      ],
+      [{ testName: rowName("Alice"), outcome: "failed" }],
     );
-    assert.strictEqual(decision.kind, "resolved-intent");
-    if (decision.kind !== "resolved-intent") {
-      return;
-    }
-    assert.deepStrictEqual(
-      decision.targets.map((target) => (target.kind === "outlineRow" ? target.example.values.join("/") : target.kind)),
-      ["1/2/3", "5/7/12"],
-    );
-    const doubled = decisionFor(
-      [{ kind: "feature", feature: smoke }],
-      [...domains, ...domains],
-      projectKey,
-      [
-        { testName: first, outcome: "failed" },
-        { testName: second, outcome: "failed" },
-        { testName: "System is ready", outcome: "passed" },
-      ],
-    );
-    assert.strictEqual(doubled.kind, "resolved-intent");
-    const strategy = resolveInvocationSelection({
-      targets: decision.targets,
-      domains,
-      mapping: DEFAULT_FILTER_MAPPING,
-      runner: "vstest",
-      facts: { generatorHint: "unverified", customConfig: false },
-      projectDir,
-    });
-    assert.ok(strategy.vstestFilter?.includes("DisplayName~"));
-    assert.ok(strategy.vstestFilter?.includes("%2212%22"));
-    assert.notStrictEqual(strategy.precision, "unfiltered");
-    const calls = { targets: 0, opaque: 0 };
-    await performRerunDecision(decision, effects(calls));
-    assert.strictEqual(calls.targets, 1);
-    assert.strictEqual(calls.opaque, 0);
+    assert.deepStrictEqual(decision, { kind: "unavailable", reason: "partial-attribution" });
   });
 
-  it("reruns only the failed Add two numbers row", () => {
+  it("does not treat a pickle index in the display name as a row", () => {
     const { domains, smoke } = sample();
     const decision = decisionFor(
       [{ kind: "feature", feature: smoke }],
@@ -586,61 +476,12 @@ describe("minimal-bdd Run All rerun", () => {
       projectKey,
       [
         {
-          testName:
-            'Add two numbers(first: "1", second: "2", result: "3", __pickleIndex: "1", exampleTags: [])',
-          outcome: "failed",
-        },
-        {
-          testName:
-            'Add two numbers(first: "5", second: "7", result: "12", __pickleIndex: "2", exampleTags: [])',
-          outcome: "passed",
-        },
-        { testName: "System is ready", outcome: "passed" },
-      ],
-    );
-    assert.strictEqual(decision.kind, "resolved-intent");
-    if (decision.kind !== "resolved-intent") {
-      return;
-    }
-    assert.deepStrictEqual(
-      decision.targets.map((target) =>
-        target.kind === "outlineRow" ? target.example.values.join("/") : target.kind,
-      ),
-      ["1/2/3"],
-    );
-  });
-
-  it("keeps two different features ambiguous", () => {
-    const { domains, smoke } = sample();
-    const copy = {
-      ...smoke,
-      filePath: smoke.filePath.replace(/Smoke\.feature$/, "SmokeCopy.feature"),
-      scenarios: smoke.scenarios.map((scenario) => ({
-        ...scenario,
-        examples: scenario.examples?.map((example) => ({ ...example })),
-      })),
-    };
-    const doubled: DomainGroup[] = domains.map((group) => ({
-      ...group,
-      features: [...group.features, copy],
-    }));
-    const decision = decisionFor(
-      [{ kind: "all" }],
-      doubled,
-      projectKey,
-      [
-        {
-          testName:
-            'Add two numbers(first: "5", second: "7", result: "12", __pickleIndex: "2", exampleTags: [])',
+          testName: 'Add two numbers(first: "1", second: "2", result: "3", __pickleIndex: "1", exampleTags: [])',
           outcome: "failed",
         },
       ],
     );
-    assert.deepStrictEqual(decision, {
-      kind: "unavailable",
-      reason: "target-ambiguous",
-      ambiguity: "attribution",
-    });
+    assert.deepStrictEqual(decision, { kind: "unavailable", reason: "partial-attribution" });
   });
 
   it("clears the rerun slot after a later passing run", () => {

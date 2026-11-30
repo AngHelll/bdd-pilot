@@ -4,28 +4,25 @@ import { maybeWriteLastFailureArtifactFromRehydrate } from "../core/diagnostics/
 import { buildFailureSnapshotFromHistoryEntry } from "../core/diagnostics/failureSnapshotFromArtifacts";
 import { RehydrateNotice } from "../core/results/rehydrateNotice";
 import { RunTarget } from "../core/runner/runTarget";
-import { acceptedSummary, loadRunResults, UnifiedSummary } from "../core/results/resultLoader";
-import { buildPublication, restoredEvidence } from "../core/results/resultEvidence";
+import { UnifiedSummary } from "../core/results/resultLoader";
+import { ReconciliationReport } from "../core/results/reconciliation";
+import { unobservedLeaves } from "../core/results/reconciliationPaint";
+import { leafCompatible, sourceStillCompatible } from "../core/results/reconciliation";
+import { freezeCatalog } from "../core/results/frozenCatalog";
+import { catalogFeaturePaths } from "../core/results/frozenCatalog";
+import { readSourceRevision } from "../core/results/rowIdentity";
 import { TreeMappingReport } from "../core/results/trxTreeMapping";
 import {
   planHonestyOutput,
 } from "../core/results/mappingReportFormat";
 import { clearLastMappingReport, setLastMappingReport } from "../core/results/lastMappingReport";
-import {
-  applySkipReasonSnapshot,
-  buildSkipReasonSnapshot,
-  mappingReportFromSkipSnapshot,
-  parseSkipReasonSnapshot,
-  shouldRestoreSkipSnapshot,
-} from "../core/results/skipReasonSnapshot";
+import { buildSkipReasonSnapshot } from "../core/results/skipReasonSnapshot";
 import { MessageKey } from "../core/i18n";
 import { OutcomeStore } from "../providers/outcomeStore";
 import { RunService } from "../providers/runService";
 import { TestTreeProvider } from "../providers/testTreeProvider";
 import { ProjectContext } from "../providers/testController";
 import { readAiSettings, readOutcomeRehydrateSettings } from "./extensionSettings";
-import { findPilotTrxCandidates } from "../core/results/pilotTrxDiscovery";
-import { selectContextualTrx } from "../core/results/historyContext";
 import { identityForExecutedTarget } from "./projectIdentity";
 import { selectStoredFailureSnapshot } from "../core/diagnostics/failureSnapshotScope";
 import { SKIP_REASON_SNAPSHOT_KEY } from "./storageKeys";
@@ -44,6 +41,57 @@ export interface RehydrateDeps {
   isRunActive: () => boolean;
   getRehydrateNotice: () => RehydrateNotice | undefined;
   setRehydrateNotice: (notice: RehydrateNotice | undefined) => void;
+}
+
+function storedKey(featurePath: string, line: number, name: string, rowIndex?: number): string {
+  const scenario = `${featurePath}::${line}::${name}`;
+  return rowIndex === undefined ? scenario : `${scenario}::row${rowIndex}`;
+}
+
+function paintStoredEntry(
+  store: OutcomeStore,
+  domains: import("../core/gherkin/model").DomainGroup[],
+  projectDir: string,
+  entry: import("../core/results/runHistory").RunHistoryEntry,
+): { painted: boolean; label: string } {
+  if (entry.attribution === "reconciliation-v1") {
+    const persisted = entry.reconciliation;
+    if (!persisted || persisted.sourceReview !== "unchanged") {
+      return { painted: false, label: "source-unverified" };
+    }
+    const current = readSourceRevision(catalogFeaturePaths(domains));
+    if (!sourceStillCompatible(persisted.sourceRevision, current.revision)) {
+      return { painted: false, label: "source-changed" };
+    }
+    const catalog = freezeCatalog(domains, { generatorHint: "unverified", customConfig: false }, projectDir);
+    let painted = 0;
+    for (const scenario of entry.scenarios) {
+      if (!scenario.featurePath.trim()) {
+        continue;
+      }
+      const key = storedKey(scenario.featurePath, scenario.scenarioLine, scenario.scenarioName, scenario.rowIndex);
+      if (!leafCompatible({ key, rowIndex: scenario.rowIndex, rowFingerprint: scenario.rowFingerprint }, catalog)) {
+        continue;
+      }
+      store.set(key, scenario.outcome, scenario.durationMs, scenario.errorMessage);
+      painted += 1;
+    }
+    return { painted: painted > 0, label: painted > 0 ? "reconciliation-v1" : "incompatible" };
+  }
+  let painted = 0;
+  for (const scenario of entry.scenarios) {
+    if (!scenario.featurePath.trim() || scenario.scenarioLine <= 0) {
+      continue;
+    }
+    store.set(
+      storedKey(scenario.featurePath, scenario.scenarioLine, scenario.scenarioName, scenario.rowIndex),
+      scenario.outcome,
+      scenario.durationMs,
+      scenario.errorMessage,
+    );
+    painted += 1;
+  }
+  return { painted: painted > 0, label: painted > 0 ? "legacy" : "legacy-empty" };
 }
 
 export function createRehydrateHandlers(deps: RehydrateDeps) {
@@ -80,43 +128,34 @@ export function createRehydrateHandlers(deps: RehydrateDeps) {
 
   function applyRunSummaryToTree(
     summary: UnifiedSummary,
-    targets: RunTarget[],
-    options?: { canceled?: boolean; rawFilter?: boolean },
+    _targets: RunTarget[],
+    options?: { canceled?: boolean; rawFilter?: boolean; reconciliation?: ReconciliationReport },
   ): void {
-    if (options?.rawFilter || targets.length === 0) {
-      deps.treeProvider.applyResults(summary);
-      clearLastMappingReport();
+    if (options?.reconciliation) {
+      deps.treeProvider.applyVerdict(options.reconciliation);
+      const leaves = unobservedLeaves(options.reconciliation);
+      if (leaves.length > 0) {
+        setLastMappingReport({
+          inScope: leaves.length,
+          mapped: 0,
+          unmapped: leaves.length,
+          unmappedLeaves: leaves,
+        });
+      } else {
+        clearLastMappingReport();
+      }
     } else {
-      const stats = deps.treeProvider.applyScopedResults(summary, targets, {
-        canceled: options?.canceled,
-      });
-      logTreeMapping(stats);
-      deps.refreshPilotSurfaces();
+      clearLastMappingReport();
     }
+    deps.refreshPilotSurfaces();
     deps.refreshManaged();
     if (isTraceEnabled()) {
       trace("results.published", {
-        mode: options?.rawFilter || targets.length === 0 ? "unscoped" : "scoped",
+        mode: options?.rawFilter || _targets.length === 0 ? "unscoped" : "scoped",
         total: summary.total,
         canceled: options?.canceled === true,
       });
     }
-  }
-
-  function tryRestoreSkipReasons(trxAbsolutePath: string, maxAgeMs: number | undefined): void {
-    const snapshot = parseSkipReasonSnapshot(
-      deps.context.workspaceState.get(SKIP_REASON_SNAPSHOT_KEY),
-    );
-    if (!shouldRestoreSkipSnapshot(snapshot, trxAbsolutePath, Date.now(), maxAgeMs)) {
-      return;
-    }
-    const domains = deps.treeProvider.getDomains();
-    applySkipReasonSnapshot(deps.outcomeStore, domains, snapshot!);
-    const liteReport = mappingReportFromSkipSnapshot(snapshot!, domains);
-    if (liteReport.unmapped > 0) {
-      setLastMappingReport(liteReport);
-    }
-    deps.treeProvider.refreshPilotSummary();
   }
 
   function tryRehydrateOutcomes(): void {
@@ -156,47 +195,29 @@ export function createRehydrateHandlers(deps: RehydrateDeps) {
     }
 
     const identity = identityForExecutedTarget(ctx.testTarget);
-    const matched = selectContextualTrx({
-      activeKey: identity?.projectKey,
-      history: deps.runService.getHistory(),
-      candidates: findPilotTrxCandidates(ctx.projectDir),
-      maxAgeMs: rehydrate.maxAgeMs,
-    });
-    if (!matched) {
-      finish("no-trx");
+    const entry = [...deps.runService.getHistory()]
+      .reverse()
+      .find((item) => !identity?.projectKey || !item.projectKey || item.projectKey === identity.projectKey);
+    if (!entry) {
+      finish("no-verdict");
       return;
     }
-    const latest = matched.candidate;
-    const lastHistory = matched.entry;
-
-    const acceptance = loadRunResults(ctx.projectDir, latest.absolutePath, { mode: "restore" });
-    const summary = acceptedSummary(acceptance);
-    if (!summary || summary.total === 0) {
-      finish("empty");
-      return;
-    }
-
-    const publication = buildPublication({
-      acceptance,
-      canceled: false,
-      liveCompleted: 0,
-    });
+    const lastHistory = entry;
     const token = deps.outcomeStore.beginExclusiveWrite();
-    deps.treeProvider.applyResults(summary);
-    tryRestoreSkipReasons(latest.absolutePath, rehydrate.maxAgeMs);
-    if (publication?.publication === "accepted" && publication.authority === "trx") {
-      deps.outcomeStore.commitExclusiveEvidence(token, restoredEvidence(publication));
-    } else {
-      deps.outcomeStore.abandonExclusiveWrite(token);
+    const painted = paintStoredEntry(deps.outcomeStore, deps.treeProvider.getDomains(), ctx.projectDir, entry);
+    deps.outcomeStore.abandonExclusiveWrite(token);
+    if (!painted.painted) {
+      finish(painted.label);
+      return;
     }
     deps.refreshManaged();
     deps.setRehydrateNotice({
-      trxFileName: latest.fileName,
-      mtimeMs: latest.mtimeMs,
-      passed: summary.passed,
-      failed: summary.failed,
-      skipped: summary.skipped,
-      total: summary.total,
+      trxFileName: entry.trxPath ? path.basename(entry.trxPath) : "history",
+      mtimeMs: entry.timestamp,
+      passed: entry.passed,
+      failed: entry.failed,
+      skipped: entry.skipped,
+      total: entry.total,
     });
     deps.refreshPilotSurfaces();
 
@@ -204,7 +225,7 @@ export function createRehydrateHandlers(deps: RehydrateDeps) {
       const aiSnapshot = buildFailureSnapshotFromHistoryEntry({
         projectDir: ctx.projectDir,
         entry: lastHistory,
-        trxAbsolutePath: latest.absolutePath,
+        trxAbsolutePath: entry.trxPath ?? "",
       });
       if (aiSnapshot) {
         if (!aiSnapshot.projectKey && identity?.projectKey) {
@@ -219,9 +240,16 @@ export function createRehydrateHandlers(deps: RehydrateDeps) {
 
     maybeWriteLastFailureArtifactFromRehydrate({
       projectDir: ctx.projectDir,
-      trxAbsolutePath: latest.absolutePath,
-      summary,
-      trxMtimeMs: latest.mtimeMs,
+      trxAbsolutePath: entry.trxPath ?? "",
+      summary: {
+        source: entry.source === "cucumber" ? "cucumber" : "trx",
+        total: entry.total,
+        passed: entry.passed,
+        failed: entry.failed,
+        skipped: entry.skipped,
+        results: [],
+      },
+      trxMtimeMs: entry.timestamp,
       workspaceRoot: vscode.workspace.workspaceFolders?.[0]?.uri.fsPath,
       history: lastHistory
         ? { stage: lastHistory.stage, mode: lastHistory.mode, filter: lastHistory.filter }

@@ -246,8 +246,8 @@ describe("Test Explorer runHandler — run ownership (Hardening 002)", { concurr
     const { run, token, lock } = await h.start();
 
     h.executions[0].onProgress!(progress(1), passedEvent);
-    assert.strictEqual(h.store.get(h.key), "passed");
-    assert.ok(run.calls.some((c) => c.kind === "passed"));
+    assert.strictEqual(h.store.get(h.key), undefined);
+    assert.ok(!run.calls.some((c) => c.kind === "passed"));
 
     token.cancel();
     assert.strictEqual(lock.signal.aborted, true);

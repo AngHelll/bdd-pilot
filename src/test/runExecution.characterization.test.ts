@@ -223,6 +223,11 @@ function simulateDotnetTest(
 function createProject(): string {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "bdd-pilot-runexec-"));
   tempDirs.push(dir);
+  fs.writeFileSync(
+    path.join(dir, "Orders.csproj"),
+    `<Project><PropertyGroup><RootNamespace>Sample</RootNamespace></PropertyGroup><ItemGroup><PackageReference Include="Reqnroll" Version="2.4.1" /></ItemGroup></Project>`,
+    "utf8",
+  );
   return dir;
 }
 
@@ -275,6 +280,30 @@ function rerunLabel(runService: RunService, target?: RunTarget, projectKey?: str
   return decision.kind === "unavailable" ? decision.reason : decision.kind;
 }
 
+function domainsFromTargets(targets: RunTarget[]): DomainGroup[] {
+  const features = new Map<string, FeatureInfo>();
+  for (const target of targets) {
+    if (target.kind !== "scenario" && target.kind !== "outlineRow" && target.kind !== "feature") {
+      continue;
+    }
+    const current = features.get(target.feature.filePath) ?? { ...target.feature, scenarios: [] as ScenarioInfo[] };
+    if (target.kind === "scenario" || target.kind === "outlineRow") {
+      const existing = current.scenarios.find((scenario) => scenario.line === target.scenario.line && scenario.name === target.scenario.name);
+      if (!existing) {
+        current.scenarios.push({
+          ...target.scenario,
+          ...(target.kind === "outlineRow" ? { isOutline: true, examples: [target.example] } : {}),
+        });
+      } else if (target.kind === "outlineRow") {
+        existing.isOutline = true;
+        existing.examples = [...(existing.examples ?? []), target.example];
+      }
+    }
+    features.set(target.feature.filePath, current);
+  }
+  return features.size === 0 ? [] : [{ name: "Orders", features: [...features.values()] }];
+}
+
 function executionRequest(
   projectDir: string,
   targets: RunTarget[],
@@ -286,6 +315,8 @@ function executionRequest(
     mode: "parallel",
     settings: { ...DEFAULT_SETTINGS },
     projectDir,
+    testTarget: path.join(projectDir, "Orders.csproj"),
+    domains: domainsFromTargets(targets),
     locale: "en",
     totalExpected: 1,
     ...overrides,
@@ -295,6 +326,10 @@ function executionRequest(
 function trxDocument(resultsXml: string): string {
   return `<?xml version="1.0" encoding="UTF-8"?>
 <TestRun xmlns="http://microsoft.com/schemas/VisualStudio/TeamTest/2010">
+  <TestDefinitions>
+    <UnitTest id="place-order"><TestMethod className="Sample.Features.OrdersFeature" name="PlaceOrder" /></UnitTest>
+    <UnitTest id="add-item"><TestMethod className="Sample.Features.OrdersFeature" name="AddItem" /></UnitTest>
+  </TestDefinitions>
   <Results>
     ${resultsXml}
   </Results>
@@ -306,13 +341,21 @@ function unitResult(input: {
   outcome: "Passed" | "Failed" | "Skipped";
   duration?: string;
   message?: string;
+  testId?: string;
 }): string {
   const duration = input.duration ? ` duration="${input.duration}"` : "";
   const testName = input.testName.replace(/&/g, "&amp;").replace(/"/g, "&quot;");
+  const testId =
+    input.testId ??
+    (input.testName.startsWith("OrdersFeature.PlaceOrder")
+      ? "place-order"
+      : input.testName.startsWith("OrdersFeature.AddItem")
+        ? "add-item"
+        : "missing");
   const body = input.message
     ? `<Output><ErrorInfo><Message>${input.message}</Message></ErrorInfo></Output>`
     : "";
-  return `<UnitTestResult testName="${testName}" outcome="${input.outcome}"${duration}>${body}</UnitTestResult>`;
+  return `<UnitTestResult testId="${testId}" testName="${testName}" outcome="${input.outcome}"${duration}>${body}</UnitTestResult>`;
 }
 
 function passedPlaceOrderTrx(): string {
@@ -391,7 +434,7 @@ describe("RunService.runExecution characterization", { concurrency: false }, () 
     assert.strictEqual(result.summary?.total, 1);
     assert.strictEqual(result.summary?.results[0]?.outcome, "passed");
     assert.strictEqual(result.summary?.results[0]?.durationMs, 1250);
-    assert.strictEqual(entry.filter, "FullyQualifiedName~OrdersFeature.PlaceOrder");
+    assert.strictEqual(entry.filter, "(FeatureTitle=Orders&Description=Place order)");
     assert.strictEqual(lastDotnetFilter, entry.filter);
     assert.strictEqual(entry.scopeLabel, "Orders.feature · Place order (scenario)");
     assert.strictEqual(entry.scopeLabel, formatRunTargetScopeLabels([target]).join(" | "));
@@ -425,7 +468,7 @@ describe("RunService.runExecution characterization", { concurrency: false }, () 
     assert.ok(entry.trxPath && path.isAbsolute(entry.trxPath) && fs.existsSync(entry.trxPath));
     const command = runService.getLastEffectiveDotnetCommand();
     assert.ok(command?.commandLine.includes("--filter"));
-    assert.ok(command?.commandLine.includes("FullyQualifiedName~OrdersFeature.PlaceOrder"));
+    assert.ok(command?.commandLine.includes("(FeatureTitle=Orders&Description=Place order)"));
     assert.strictEqual(runService.getHistory().length, 1);
     assert.strictEqual(runService.getHistory()[0], entry);
     assert.deepStrictEqual(historyEvents, [entry.id]);
@@ -465,7 +508,7 @@ describe("RunService.runExecution characterization", { concurrency: false }, () 
     assert.strictEqual(entry.passed, 0);
     assert.strictEqual(entry.failed, 1);
     assert.strictEqual(entry.total, 1);
-    assert.strictEqual(entry.filter, "FullyQualifiedName~OrdersFeature.PlaceOrder");
+    assert.strictEqual(entry.filter, "(FeatureTitle=Orders&Description=Place order)");
     const scenario = entry.scenarios[0];
     assert.ok(scenario);
     assert.strictEqual(scenario.outcome, "failed");
@@ -479,7 +522,7 @@ describe("RunService.runExecution characterization", { concurrency: false }, () 
     assert.strictEqual(failed.exitCode, 1);
     assert.strictEqual(failed.summary.failed, 1);
     assert.strictEqual(failed.failedScenarios[0]?.errorMessage, errorMessage);
-    assert.strictEqual(failed.filter, "FullyQualifiedName~OrdersFeature.PlaceOrder");
+    assert.strictEqual(failed.filter, "(FeatureTitle=Orders&Description=Place order)");
     assert.strictEqual(rerunLabel(runService, target, PROJECT_KEY), "resolved-intent");
     assert.strictEqual(
       runService.decideSessionRerun([], PROJECT_KEY, DEFAULT_SETTINGS.filterMapping).kind,
@@ -490,7 +533,7 @@ describe("RunService.runExecution characterization", { concurrency: false }, () 
     const artifact = readLastFailureArtifact(projectDir);
     assert.ok(artifact);
     assert.strictEqual(artifact.summary.failed, 1);
-    assert.strictEqual(artifact.filter, "FullyQualifiedName~OrdersFeature.PlaceOrder");
+    assert.strictEqual(artifact.filter, "(FeatureTitle=Orders&Description=Place order)");
   });
 
   it("stores an unmatched TRX row as testName at line 0", async () => {
@@ -514,21 +557,14 @@ describe("RunService.runExecution characterization", { concurrency: false }, () 
     const result = await runService.runExecution(
       executionRequest(projectDir, [target], { projectKey: PROJECT_KEY }),
     );
-    const scenario = result.historyEntry?.scenarios[0];
-    assert.ok(scenario);
-    assert.strictEqual(result.historyEntry?.scenarios.length, 1);
-    assert.strictEqual(scenario.featurePath, "");
-    assert.strictEqual(scenario.scenarioLine, 0);
-    assert.strictEqual(scenario.scenarioName, "HelperTests.TotallyDifferent");
-    assert.strictEqual(scenario.outcome, "failed");
-    assert.strictEqual(scenario.durationMs, 500);
-    assert.strictEqual(scenario.errorMessage, errorMessage);
-    assert.strictEqual(
-      scenarioHistoryKey(scenario.featurePath, scenario.scenarioLine, scenario.scenarioName),
-      "::0::HelperTests.TotallyDifferent",
-    );
-    assert.strictEqual(rerunLabel(runService, target, PROJECT_KEY), "no-stored-filter");
-    assert.strictEqual(result.historyEntry?.filter, "FullyQualifiedName~OrdersFeature.PlaceOrder");
+    assert.deepStrictEqual(result.historyEntry?.scenarios, []);
+    const residue = result.historyEntry?.reconciliation?.residue.find((item) => item.displayName === "HelperTests.TotallyDifferent");
+    assert.strictEqual(residue?.attribution, "unattributed");
+    assert.strictEqual(residue?.outcome, "failed");
+    assert.strictEqual(residue?.errorMessage, errorMessage);
+    assert.strictEqual(result.historyEntry?.failed, 1);
+    assert.strictEqual(rerunLabel(runService, target, PROJECT_KEY), "partial-attribution");
+    assert.strictEqual(result.historyEntry?.filter, "(FeatureTitle=Orders&Description=Place order)");
   });
 
   it("keeps only matched scenarios when another TRX row does not match", async () => {
@@ -565,7 +601,7 @@ describe("RunService.runExecution characterization", { concurrency: false }, () 
     assert.strictEqual(result.historyEntry?.scenarios[0]?.outcome, "passed");
     assert.strictEqual(result.historyEntry?.passed, 1);
     assert.strictEqual(result.historyEntry?.failed, 1);
-    assert.strictEqual(rerunLabel(runService, target, PROJECT_KEY), "no-stored-filter");
+    assert.strictEqual(rerunLabel(runService, target, PROJECT_KEY), "partial-attribution");
   });
 
   it("drops the previous rerun target when a later failure does not match", async () => {
@@ -600,7 +636,7 @@ describe("RunService.runExecution characterization", { concurrency: false }, () 
     };
     await runService.runExecution(executionRequest(projectDir, [target], { projectKey: PROJECT_KEY }));
 
-    assert.strictEqual(rerunLabel(runService, target, PROJECT_KEY), "no-stored-filter");
+    assert.strictEqual(rerunLabel(runService, target, PROJECT_KEY), "partial-attribution");
   });
 
   it("records an outline row on the scenario identity and the row filter", async () => {
@@ -614,7 +650,8 @@ describe("RunService.runExecution characterization", { concurrency: false }, () 
       exitCode: 0,
       trxXml: trxDocument(
         unitResult({
-          testName: "OrdersFeature.AddItem(widget)",
+          testName: 'Add item(sku: "widget")',
+          testId: "add-item",
           outcome: "Passed",
           duration: "00:00:01.2500000",
         }),
@@ -640,6 +677,8 @@ describe("RunService.runExecution characterization", { concurrency: false }, () 
     assert.strictEqual(recorded.scenarioLine, 8);
     assert.notStrictEqual(recorded.scenarioLine, example.line);
     assert.strictEqual(recorded.scenarioName, "Add item");
+    assert.strictEqual(recorded.rowIndex, 1);
+    assert.ok(recorded.rowFingerprint);
     assert.strictEqual(recorded.outcome, "passed");
     assert.strictEqual(recorded.durationMs, 1250);
     assert.strictEqual(
@@ -688,7 +727,7 @@ describe("RunService.runExecution characterization", { concurrency: false }, () 
     assert.strictEqual(secondResult.historyEntry?.scenarios[0]?.durationMs, 1250);
     assert.ok(second.getLastEffectiveDotnetCommand()?.commandLine.includes(rawFilter));
     assert.ok(
-      !second.getLastEffectiveDotnetCommand()?.commandLine.includes("FullyQualifiedName~OrdersFeature.PlaceOrder"),
+      !second.getLastEffectiveDotnetCommand()?.commandLine.includes("(FeatureTitle=Orders&Description=Place order)"),
     );
   });
 
@@ -842,7 +881,7 @@ describe("RunService.runExecution characterization", { concurrency: false }, () 
     assert.strictEqual(entry.skipped, 0);
     assert.strictEqual(entry.total, 1);
     assert.deepStrictEqual(entry.scenarios, []);
-    assert.strictEqual(entry.filter, "FullyQualifiedName~OrdersFeature.PlaceOrder");
+    assert.strictEqual(entry.filter, "(FeatureTitle=Orders&Description=Place order)");
     assert.ok(entry.durationMs !== undefined && entry.durationMs >= 0);
     assert.strictEqual(runService.getLastFailedRunSnapshot(), undefined);
     assert.strictEqual(rerunLabel(runService, target), "no-failure");
@@ -927,10 +966,7 @@ describe("RunService.runExecution characterization", { concurrency: false }, () 
       }),
     );
     const decision = runService.decideSessionRerun([], PROJECT_KEY, DEFAULT_SETTINGS.filterMapping);
-    assert.strictEqual(decision.kind, "opaque-filter");
-    if (decision.kind === "opaque-filter") {
-      assert.strictEqual(decision.filter, "Category=smoke");
-    }
+    assert.deepStrictEqual(decision, { kind: "unavailable", reason: "partial-attribution" });
   });
 
   it("does not repeat an opaque filter when a result was skipped", async () => {
@@ -952,7 +988,7 @@ describe("RunService.runExecution characterization", { concurrency: false }, () 
         projectKey: PROJECT_KEY,
       }),
     );
-    assert.strictEqual(rerunLabel(runService, undefined, PROJECT_KEY), "incomplete-results");
+    assert.strictEqual(rerunLabel(runService, undefined, PROJECT_KEY), "partial-attribution");
   });
 
   it("does not install an opaque filter when the run is canceled", async () => {
@@ -1426,38 +1462,9 @@ describe("RunService.runExecution characterization", { concurrency: false }, () 
       }),
     );
     const decision = runService.decideSessionRerun(domains, PROJECT_KEY, DEFAULT_SETTINGS.filterMapping);
-    assert.strictEqual(decision.kind, "resolved-intent");
-    if (decision.kind !== "resolved-intent") {
-      return;
-    }
-    assert.deepStrictEqual(
-      decision.targets.map((target) => (target.kind === "outlineRow" ? target.example.values[0] : target.kind)),
-      ["Alice", "Bob"],
-    );
-
-    script = {
-      mode: "complete",
-      exitCode: 0,
-      trxXml: trxDocument(
-        [
-          unitResult({ testName: rowName("Alice"), outcome: "Passed" }),
-          unitResult({ testName: rowName("Bob"), outcome: "Passed" }),
-        ].join(""),
-      ),
-    };
-    await runService.runExecution(
-      executionRequest(projectDir, decision.targets, {
-        projectKey: PROJECT_KEY,
-        domains,
-        totalExpected: 2,
-      }),
-    );
-    assert.ok(lastDotnetFilter?.includes("DisplayName~"));
-    assert.ok(lastDotnetFilter?.includes("Alice"));
-    assert.ok(lastDotnetFilter?.includes("Bob"));
-    assert.notStrictEqual(lastDotnetFilter, undefined);
-    const cleared = runService.decideSessionRerun(domains, PROJECT_KEY, DEFAULT_SETTINGS.filterMapping);
-    assert.deepStrictEqual(cleared, { kind: "unavailable", reason: "no-failure" });
+    assert.deepStrictEqual(decision, { kind: "unavailable", reason: "partial-attribution" });
+    assert.strictEqual(runService.getHistory().at(-1)?.failed, 2);
+    assert.strictEqual(runService.getHistory().at(-1)?.scenarios.length, 0);
   });
 
   it("reruns failed outline rows from the observed Smoke feature TRX", async () => {
@@ -1489,35 +1496,8 @@ describe("RunService.runExecution characterization", { concurrency: false }, () 
       }),
     );
     const decision = runService.decideSessionRerun(domains, PROJECT_KEY, DEFAULT_SETTINGS.filterMapping);
-    assert.strictEqual(decision.kind, "resolved-intent");
-    if (decision.kind !== "resolved-intent") {
-      return;
-    }
-    assert.deepStrictEqual(
-      decision.targets.map((target) => (target.kind === "outlineRow" ? target.example.values.join("/") : target.kind)),
-      ["1/2/3", "5/7/12"],
-    );
-    script = {
-      mode: "complete",
-      exitCode: 0,
-      trxXml: trxDocument(
-        [
-          unitResult({ testName: first, outcome: "Passed" }),
-          unitResult({ testName: second, outcome: "Passed" }),
-        ].join(""),
-      ),
-    };
-    await runService.runExecution(
-      executionRequest(projectDir, decision.targets, {
-        projectKey: PROJECT_KEY,
-        domains,
-        totalExpected: 2,
-      }),
-    );
-    assert.ok(lastDotnetFilter?.includes("DisplayName~"));
-    assert.ok(lastDotnetFilter?.includes("%2212%22"));
-    const after = runService.decideSessionRerun(domains, PROJECT_KEY, DEFAULT_SETTINGS.filterMapping);
-    assert.deepStrictEqual(after, { kind: "unavailable", reason: "no-failure" });
+    assert.deepStrictEqual(decision, { kind: "unavailable", reason: "partial-attribution" });
+    assert.strictEqual(runService.getHistory().at(-1)?.failed, 2);
   });
 });
 

@@ -1,4 +1,4 @@
-import { TestOutcome, TestResult } from "./trxParser";
+import { CucumberSourceHint, TestOutcome, TestResult } from "./trxParser";
 
 export interface CucumberSummary {
   total: number;
@@ -40,12 +40,17 @@ export function parseCucumberJson(json: string): CucumberSummary {
       const outcome = elementOutcome(element);
       const durationMs = elementDurationMs(element);
       const errorMessage = elementError(element);
-      results.push({
+      const result: TestResult = {
         testName: `${featureName}.${scenarioName}`,
         outcome,
         durationMs,
         errorMessage,
-      });
+      };
+      const hint = sourceHint(feature, element);
+      if (hint) {
+        result.sourceHint = hint;
+      }
+      results.push(result);
     }
   }
 
@@ -56,6 +61,20 @@ export function parseCucumberJson(json: string): CucumberSummary {
     skipped: results.filter((r) => r.outcome === "skipped").length,
     results,
   };
+}
+
+function sourceHint(feature: CucumberFeature, element: CucumberElement): CucumberSourceHint | undefined {
+  if (!feature.uri || typeof element.line !== "number" || !Number.isInteger(element.line)) {
+    return undefined;
+  }
+  const hint: CucumberSourceHint = { uri: feature.uri, line: element.line };
+  if (element.keyword) {
+    hint.keyword = element.keyword;
+  }
+  if (element.name) {
+    hint.name = element.name;
+  }
+  return hint;
 }
 
 function elementOutcome(element: CucumberElement): TestOutcome {

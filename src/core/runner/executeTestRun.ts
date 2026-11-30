@@ -11,11 +11,12 @@ import {
   noteProcessObservation,
 } from "../results/observedTiming";
 import { ResultAcceptance } from "../results/resultAcceptance";
+import { captureSourceRevision, reconcileLoadedRun } from "../results/reconcileExecution";
+import { ReconciliationReport } from "../results/reconciliation";
 import { ScenarioRunRecord } from "../results/runHistory";
 import { sanitize } from "../../security/sanitizer";
 import { RunTarget } from "./runTarget";
 import { LiveProgressParser, LiveProgressState, TestCompletionEvent } from "./liveProgress";
-import { matchRunTarget } from "./matchRunTarget";
 import { isTraceEnabled, operationIdFrom, trace, withResultContext } from "../observability/lifecycleTrace";
 import {
   buildArgs,
@@ -89,49 +90,6 @@ export function buildDotnetTestRequest(input: DotnetTestRequestInput): DotnetRun
   };
 }
 
-/**
- * Match TRX/Cucumber rows to the requested targets.
- * `errorMessage` stays raw. Callers sanitize when they copy into history or snapshots.
- * Zero matches fall back to one row per result (`featurePath: ""`, `scenarioLine: 0`).
- */
-export function matchScenarioRecords(
-  targets: RunTarget[],
-  summary: UnifiedSummary,
-  domains: DomainGroup[] = [],
-): ScenarioRunRecord[] {
-  const scenarios: ScenarioRunRecord[] = [];
-  for (const result of summary.results) {
-    const match = matchRunTarget(targets, result.testName, domains);
-    if (match) {
-      const row: ScenarioRunRecord = {
-        featurePath: match.feature.filePath,
-        scenarioLine: match.scenario.line,
-        scenarioName: match.scenario.name,
-        outcome: result.outcome,
-        durationMs: result.durationMs,
-        errorMessage: result.errorMessage,
-      };
-      if (match.target.kind === "outlineRow") {
-        row.rowIndex = match.target.example.rowIndex;
-      }
-      scenarios.push(row);
-    }
-  }
-  if (scenarios.length === 0) {
-    for (const result of summary.results) {
-      scenarios.push({
-        featurePath: "",
-        scenarioLine: 0,
-        scenarioName: result.testName,
-        outcome: result.outcome,
-        durationMs: result.durationMs,
-        errorMessage: result.errorMessage,
-      });
-    }
-  }
-  return scenarios;
-}
-
 export interface ExecuteTestRunInput {
   targets: RunTarget[];
   rawFilter?: string;
@@ -192,6 +150,8 @@ export interface ExecuteTestRunResult {
    * `errorMessage` stays raw. Empty when no summary was loaded.
    */
   matchedScenarios: ScenarioRunRecord[];
+  /** Present when an accepted summary was reconciled. The same object the seal paints. */
+  reconciliation?: ReconciliationReport;
   /** Same bag the caller passed, with this run's process and read marks. */
   timing: InvocationTiming;
 }
@@ -206,6 +166,7 @@ export async function executeTestRun(input: ExecuteTestRunInput): Promise<Execut
   const loadedEnv = loadStageEnv(input.projectDir, input.stage);
   const trxFileName = createRunTrxFileName(input.executionId);
   const timing = input.timing ?? createInvocationTiming();
+  const sourceAtStart = captureSourceRevision(input.domains ?? []);
   const startedAt = Date.now();
   timing.bracketStart = performance.now();
   const progressParser = new LiveProgressParser(input.totalExpected);
@@ -270,9 +231,20 @@ export async function executeTestRun(input: ExecuteTestRunInput): Promise<Execut
   );
   const summary = acceptedSummary(acceptance);
   const matchStarted = isTraceEnabled() ? performance.now() : 0;
-  const matchedScenarios = summary
-    ? matchScenarioRecords(input.targets, summary, input.domains ?? [])
-    : [];
+  const reconciled = summary
+    ? reconcileLoadedRun({
+        targets: input.targets,
+        domains: input.domains ?? [],
+        summary,
+        acceptance,
+        projectDir: input.projectDir,
+        testTarget: input.testTarget,
+        mapping: input.settings.filterMapping,
+        canceled: result.canceled,
+        sourceAtStart,
+      })
+    : undefined;
+  const matchedScenarios = reconciled?.scenarios ?? [];
   finishResultRead(timing);
   if (matchStarted) {
     trace("results.matched", {
@@ -296,6 +268,7 @@ export async function executeTestRun(input: ExecuteTestRunInput): Promise<Execut
     outputBuffer,
     liveState: progressParser.getState(),
     matchedScenarios,
+    ...(reconciled ? { reconciliation: reconciled.report } : {}),
     timing,
   };
 }

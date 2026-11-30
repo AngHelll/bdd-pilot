@@ -85,7 +85,7 @@ export interface RunExecutionDeps {
   applyRunSummaryToTree: (
     summary: import("../core/results/resultLoader").UnifiedSummary,
     targets: RunTarget[],
-    options?: { canceled?: boolean; rawFilter?: boolean },
+    options?: { canceled?: boolean; rawFilter?: boolean; reconciliation?: import("../core/results/reconciliation").ReconciliationReport },
   ) => void;
   notifyPostRunFeedback: (request: PostRunFeedbackRequest) => void;
   persistHistory: () => void;
@@ -604,7 +604,10 @@ export function createRunExecutor(deps: RunExecutionDeps) {
               return;
             }
             if (result.summary) {
-              deps.applyRunSummaryToTree(result.summary, runTargets, { canceled: true });
+              deps.applyRunSummaryToTree(result.summary, runTargets, {
+                canceled: true,
+                reconciliation: result.reconciliation,
+              });
             }
             closeEvidence(result.publication, true, result.historyEntry?.id);
             deps.notifyPostRunFeedback({
@@ -626,7 +629,10 @@ export function createRunExecutor(deps: RunExecutionDeps) {
           }
 
           if (result.summary) {
-            deps.applyRunSummaryToTree(result.summary, runTargets, { rawFilter: !!opts?.rawFilter });
+            deps.applyRunSummaryToTree(result.summary, runTargets, {
+              rawFilter: !!opts?.rawFilter,
+              reconciliation: result.reconciliation,
+            });
           }
           closeEvidence(result.publication, false, result.historyEntry?.id);
           deps.notifyPostRunFeedback({

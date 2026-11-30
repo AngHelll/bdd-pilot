@@ -14,6 +14,7 @@ const BRIEF_FAILURE_MAX = 42;
 export interface ConciseLeafInput {
   outcome?: TestOutcome;
   skipReason?: SkipReason;
+  attributionNote?: string;
   errorSnippet?: string;
   locale: PilotLocale;
   durationMs?: number;
@@ -50,6 +51,10 @@ export function conciseLeafDescription(input: ConciseLeafInput): string | undefi
 
   if (input.skipReason) {
     return skipReasonMessage(input.skipReason, input.locale);
+  }
+
+  if (input.attributionNote && input.outcome !== "passed") {
+    return `Not verified (${input.attributionNote})`;
   }
 
   if (input.outcome === "passed") {

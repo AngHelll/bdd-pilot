@@ -36,11 +36,6 @@ import {
   treeRowDurationMs,
   TreeLeafIconSpec,
 } from "../core/results/treeLeafVisual";
-import {
-  applyScopedTrxResults,
-  applyTrxMatchesToStore,
-  TreeMappingReport,
-} from "../core/results/trxTreeMapping";
 import { groupByTag, TagGroup } from "../core/gherkin/groupByTag";
 import {
   collectFilteredRunTargets,
@@ -100,16 +95,10 @@ import {
 } from "../core/results/failureTreeNav";
 import { readTreeDisplaySettings, readTreeGroupBy, readTreePresentation } from "./treeSettings";
 import { DurationDisplayMode, formatDuration } from "../core/results/durationFormat";
-import { UnifiedSummary } from "../core/results/resultLoader";
 import { evidencePhrase, StoreEvidence } from "../core/results/resultEvidence";
-import { attributeMatchedLeaves } from "../core/results/resultAttribution";
-import {
-  buildLiveMatchIndex,
-  liveOutcomeKey,
-  LiveMatchIndex,
-  selectLiveMatchCandidates,
-} from "../core/results/liveMatchIndex";
-import { TestOutcome, TrxSummary } from "../core/results/trxParser";
+import { ReconciliationReport } from "../core/results/reconciliation";
+import { applyVerdictToStore } from "../core/results/reconciliationPaint";
+import { TestOutcome } from "../core/results/trxParser";
 import { RunTarget } from "../core/runner/runTarget";
 import {
   collectOutcomeKeysForTargets,
@@ -163,9 +152,7 @@ export class TestTreeProvider implements vscode.TreeDataProvider<TreeNode> {
   private allDomains: DomainGroup[] = [];
   private searchQuery = "";
   private searchQueryDisplay = "";
-  private refreshPending = false;
   private fileKeys = new Map<string, string>();
-  private liveMatchIndex: LiveMatchIndex | undefined;
 
   constructor(
     private projectDir: () => string | undefined,
@@ -487,33 +474,12 @@ export class TestTreeProvider implements vscode.TreeDataProvider<TreeNode> {
     this.outcomeStore.abandonExclusiveWrite(token);
   }
 
-  /** Applies TRX/Cucumber results, decorating scenarios and outline rows. */
-  applyResults(summary: TrxSummary | UnifiedSummary, evidence?: StoreEvidence): void {
+  /** Paints the one verdict. Does not match names again. */
+  applyVerdict(report: ReconciliationReport): void {
     const opened = this.openEvidenceBatch();
-    applyTrxMatchesToStore(this.outcomeStore, this.allDomains, summary);
-    this.closeEvidenceBatch(opened, evidence);
-    this.emitTreeData();
-  }
-
-  /**
-   * Applies TRX for a scoped run (marks unmapped) or Run All (honesty unused only).
-   */
-  applyScopedResults(
-    summary: TrxSummary | UnifiedSummary,
-    targets: RunTarget[],
-    options?: { canceled?: boolean },
-  ): TreeMappingReport | undefined {
-    const opened = this.openEvidenceBatch();
-    const stats = applyScopedTrxResults(
-      this.outcomeStore,
-      this.allDomains,
-      summary,
-      targets,
-      options,
-    );
+    applyVerdictToStore(this.outcomeStore, report);
     this.closeEvidenceBatch(opened, undefined);
     this.emitTreeData();
-    return stats;
   }
 
   private openEvidenceBatch(): number | undefined {
@@ -569,47 +535,10 @@ export class TestTreeProvider implements vscode.TreeDataProvider<TreeNode> {
     outcome: TestOutcome,
     scope?: ReadonlySet<string> | "all" | "unknown",
   ): void {
-    const index = this.liveMatchIndexFor(this.allDomains);
-    const candidates = selectLiveMatchCandidates(index, testName);
-    const leaves = [];
-    for (const ref of candidates.scenarios) {
-      const key = liveOutcomeKey(ref.feature, ref.scenario, testName);
-      if (!key) {
-        continue;
-      }
-      leaves.push({ key, feature: ref.feature, label: ref.scenario.name });
-    }
-    const decision = attributeMatchedLeaves(testName, leaves);
-    let matched = false;
-    for (const key of decision.writeKeys) {
-      if (scope && scope !== "all" && scope !== "unknown" && !scope.has(key)) {
-        continue;
-      }
-      this.outcomeStore.set(key, outcome);
-      matched = true;
-    }
-    if (matched) {
-      this.scheduleRefresh();
-    }
-  }
-
-  /** Rebuilt when discovery replaces the domain array. Example rows are read live. */
-  private liveMatchIndexFor(domains: DomainGroup[]): LiveMatchIndex {
-    if (!this.liveMatchIndex || this.liveMatchIndex.domains !== domains) {
-      this.liveMatchIndex = buildLiveMatchIndex(domains);
-    }
-    return this.liveMatchIndex;
-  }
-
-  private scheduleRefresh(): void {
-    if (this.refreshPending) {
-      return;
-    }
-    this.refreshPending = true;
-    setTimeout(() => {
-      this.refreshPending = false;
-      this.emitTreeData();
-    }, 120);
+    // Provisional stdout is not a leaf verdict. The final report paints the tree.
+    void testName;
+    void outcome;
+    void scope;
   }
 
   getTreeItem(node: TreeNode): vscode.TreeItem {
@@ -924,6 +853,7 @@ export class TestTreeProvider implements vscode.TreeDataProvider<TreeNode> {
         conciseLeafDescription({
           outcome,
           skipReason,
+          attributionNote: this.outcomeStore.getAttributionNote(scenarioKey(node.feature, node.scenario)),
           errorSnippet: errorMessage,
           locale,
           durationMs,
@@ -1028,6 +958,7 @@ export class TestTreeProvider implements vscode.TreeDataProvider<TreeNode> {
       conciseLeafDescription({
         outcome,
         skipReason,
+        attributionNote: this.outcomeStore.getAttributionNote(key),
         errorSnippet: errorMessage,
         locale,
         durationMs,

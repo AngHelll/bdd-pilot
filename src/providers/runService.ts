@@ -74,11 +74,10 @@ import {
   parseTesthostPids,
 } from "../core/runner/debugAttach";
 import { DotnetTestRunner, readTestRunner } from "../core/runner/testRunner";
-import {
-  buildDotnetTestRequest,
-  executeTestRun,
-  matchScenarioRecords,
-} from "../core/runner/executeTestRun";
+import { buildDotnetTestRequest, executeTestRun } from "../core/runner/executeTestRun";
+import { captureSourceRevision, partialReconciliation, reconcileLoadedRun } from "../core/results/reconcileExecution";
+import { ReconciliationReport } from "../core/results/reconciliation";
+import { persistReconciliation, residueDetail, residueHasLimits } from "../core/results/reconciliationPersist";
 import {
   EffectiveDotnetCommandSnapshot,
   formatEffectiveDotnetCommand,
@@ -186,6 +185,8 @@ export interface RunServiceResult {
   forced?: boolean;
   /** Acceptance clock of this invocation. Absent when the run never reached spawn. */
   startedAt?: number;
+  /** The reconciliation painted by this finish. Absent when nothing was accepted. */
+  reconciliation?: ReconciliationReport;
 }
 
 export interface DebugSessionResult {
@@ -195,6 +196,7 @@ export interface DebugSessionResult {
   trxPath: string;
   completionKind: RunCompletionKind;
   historyEntry?: RunHistoryEntry;
+  reconciliation?: ReconciliationReport;
   filter?: string;
   targets: RunTarget[];
   stage: Stage;
@@ -213,6 +215,7 @@ interface PendingDebugSession {
   timing: InvocationTiming;
   rerunEpoch: number;
   runner: DotnetTestRunner;
+  sourceAtStart: ReturnType<typeof captureSourceRevision>;
 }
 
 export class RunService {
@@ -416,6 +419,7 @@ export class RunService {
       summary: executed.summary,
       live: executed.liveState,
       scenarios: executed.matchedScenarios,
+      reconciliation: executed.reconciliation,
       outputBuffer: executed.outputBuffer,
       timing: executed.timing,
       acceptance: executed.acceptance,
@@ -433,6 +437,7 @@ export class RunService {
       publication: finished.publication,
       outputBuffer: executed.outputBuffer,
       historyEntry: finished.historyEntry,
+      reconciliation: executed.reconciliation,
       forced: executed.forced,
       startedAt: context.startedAt,
     };
@@ -456,8 +461,20 @@ export class RunService {
     });
     const summary = acceptedSummary(acceptance);
     finishResultRead(timing);
-    const matchedScenarios =
-      summary && summary.total > 0 ? this.buildScenarioRecords(pending.req, summary) : [];
+    const reconciled =
+      summary && summary.total > 0
+        ? reconcileLoadedRun({
+            targets: pending.req.targets,
+            domains: pending.req.domains ?? [],
+            summary,
+            acceptance,
+            projectDir: pending.req.projectDir,
+            testTarget: pending.req.testTarget,
+            mapping: pending.req.settings.filterMapping,
+            canceled: false,
+            sourceAtStart: pending.sourceAtStart,
+          })
+        : undefined;
     const finished = this.observeFinish({
       context: pending.context,
       req: pending.req,
@@ -466,7 +483,8 @@ export class RunService {
       canceled: false,
       rerunCanceled: pending.controller.signal.aborted,
       summary,
-      scenarios: matchedScenarios,
+      scenarios: reconciled?.scenarios ?? [],
+      reconciliation: reconciled?.report,
       outputBuffer: "",
       timing,
       acceptance,
@@ -488,6 +506,7 @@ export class RunService {
       trxPath,
       completionKind,
       historyEntry: finished.historyEntry,
+      reconciliation: reconciled?.report,
       filter: pending.context.sent?.vstestFilter,
       targets: pending.req.targets,
       stage: pending.req.stage,
@@ -625,6 +644,7 @@ export class RunService {
       timing,
       rerunEpoch: this.claimRerunEpoch(),
       runner: selection.runner,
+      sourceAtStart: captureSourceRevision(req.domains ?? []),
     };
     this.pendingDebug = pending;
     this.debugActive = true;
@@ -756,6 +776,7 @@ export class RunService {
     summary?: UnifiedSummary;
     live?: LiveProgressState;
     scenarios: ScenarioRunRecord[];
+    reconciliation?: ReconciliationReport;
     outputBuffer: string;
     timing?: InvocationTiming;
     acceptance: import("../core/results/resultAcceptance").ResultAcceptance;
@@ -786,6 +807,29 @@ export class RunService {
       title: sanitize(diagnostic.title),
       detail: diagnostic.detail ? sanitize(diagnostic.detail) : undefined,
     }));
+    const report =
+      input.reconciliation ??
+      (publication?.publication === "partial-live"
+        ? partialReconciliation({
+            canceled: input.canceled,
+            counts: {
+              passed: input.live?.passed ?? 0,
+              failed: input.live?.failed ?? 0,
+              skipped: input.live?.skipped ?? 0,
+              total: input.live?.completed ?? 0,
+            },
+          })
+        : undefined);
+    const persisted = report ? persistReconciliation(report) : undefined;
+    if (persisted && residueHasLimits(persisted.residueCounts)) {
+      analyzed.push({
+        code: "reconciliation-residue",
+        severity: "info",
+        title: "Attribution is limited",
+        detail: residueDetail(persisted.residueCounts, persisted.residueTruncated),
+        hint: "Counts stay on the run. Names that could not be verified are omitted.",
+      });
+    }
     const seal = sealExecution(input.context, {
       finishedAt,
       exitCode: input.exitCode,
@@ -793,6 +837,7 @@ export class RunService {
       summary: input.summary,
       live: input.live,
       scenarios: input.scenarios,
+      ...(persisted ? { reconciliation: persisted } : {}),
       diagnostics: analyzed.map(({ code, severity, title, detail }) => ({
         code,
         severity,
@@ -836,6 +881,7 @@ export class RunService {
         mtpMode: sentMode,
         targets: input.req.targets,
         domains: input.req.domains ?? [],
+        report,
       }),
       input.req.projectDir,
       seal.kind === "recorded" ? seal.record.executionId : undefined,
@@ -898,10 +944,6 @@ export class RunService {
     if (!artifactResult.written && artifactResult.error) {
       console.warn(`[bdd-pilot] last failure artifact: ${artifactResult.error}`);
     }
-  }
-
-  private buildScenarioRecords(req: RunRequest, summary: UnifiedSummary): ScenarioRunRecord[] {
-    return matchScenarioRecords(req.targets, summary, req.domains ?? []);
   }
 
   private claimRerunEpoch(): number {

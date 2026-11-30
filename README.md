@@ -60,14 +60,14 @@ Pilot works **alongside** Test Explorer, not instead of it: Test Explorer for un
 
 ### Results you can act on
 
-- **TRX and Cucumber JSON** outcomes decorate the tree and Test Explorer. A usable TRX wins when both exist. A Cucumber file from before the run is not shown as this run's result, and startup restore uses a usable TRX only. File times are a check, not proof of who wrote the report.
+- **TRX and Cucumber JSON** outcomes decorate the tree and Test Explorer when the accepted report identifies one scenario. A usable TRX wins when both exist. A matching name alone is not shown as a verified pass or fail, and the accepted counts stay either way. Reopening the project restores the saved verdict and does not read the TRX again. If the feature text changed, those icons are not painted onto the new text.
 - **Dashboard** with run history, a pass/fail/skip chart of the visible runs (each bar shows its count), flaky scenarios (failure rate, average duration, last error; the name opens the feature), and the top diagnosis of the last run. History can be limited to the active project, shown for every saved run, or limited to runs that have no project. Totals follow that choice. The hero stays on the active project. Flaky counts still use every saved run. A TRX from before a project was recorded is not restored on its own. A saved run can also show how long Pilot waited before the test process, how long that process ran, and how long the results took to read. Those are separate observations, not a split of the recorded duration. Clear history empties every saved run in the workspace and leaves the tree icons. It follows the VS Code theme; set `bddPilot.dashboard.theme` to `stage` for the Forge One dark palette.
 
   ![BDD Pilot dashboard: run history and flaky scenarios](./media/gallery/03-mapping-or-dashboard.png)
 
 - **Diagnostics** for missing SDKs from `global.json`, NuGet feed and auth errors, vulnerability-as-error builds, filter mismatches, Playwright drivers, and pending or ambiguous steps.
 - **Evidence links** to screenshots, traces, and videos when your suite produces them.
-- **Unmapped scenarios** after a scoped run (in scope but missing from the TRX) are listed so you can jump to the `.feature` line.
+- **Unmapped scenarios** that were in the run and were not observed are listed so you can jump to the `.feature` line. A result that could not be tied to one scenario is not added to that list.
 
 ### Environments
 

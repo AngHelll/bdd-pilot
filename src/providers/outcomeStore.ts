@@ -23,6 +23,7 @@ export class OutcomeStore {
   private durations = new Map<string, number>();
   private errors = new Map<string, string>();
   private skipReasons = new Map<string, SkipReason>();
+  private attributionNotes = new Map<string, string>();
   private writeSerial = 0;
   private openToken = 0;
   private openKeys: Set<string> | undefined;
@@ -144,7 +145,16 @@ export class OutcomeStore {
     }
     if (isMappedOutcome(outcome)) {
       this.skipReasons.delete(key);
+      this.attributionNotes.delete(key);
     }
+  }
+
+  setAttributionNote(key: string, note: string): void {
+    this.attributionNotes.set(key, note);
+  }
+
+  getAttributionNote(key: string): string | undefined {
+    return this.attributionNotes.get(key);
   }
 
   get(key: string): TestOutcome | undefined {
@@ -186,6 +196,7 @@ export class OutcomeStore {
     this.durations.clear();
     this.errors.clear();
     this.skipReasons.clear();
+    this.attributionNotes.clear();
     this.dropOpenWrite();
   }
 
@@ -203,6 +214,7 @@ export class OutcomeStore {
       this.durations.delete(key);
       this.errors.delete(key);
       this.skipReasons.delete(key);
+      this.attributionNotes.delete(key);
     }
     this.dropOpenWrite();
   }

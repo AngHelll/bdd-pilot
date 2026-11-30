@@ -15,6 +15,7 @@ import {
   type ObservedInterval,
   sealObservedTiming,
 } from "./observedTiming";
+import type { PersistedReconciliation } from "./reconciliationPersist";
 import { ResultAcceptance } from "./resultAcceptance";
 import {
   durationFromInvocation,
@@ -121,8 +122,9 @@ export interface SealedExecutionRecord {
     unattributedMs?: number;
   };
   attributed: {
-    method: "matcher-v1" | "none";
+    method: "reconciliation-v1" | "matcher-v1" | "none";
     scenarios: ScenarioRunRecord[];
+    reconciliation?: PersistedReconciliation;
   };
   published: PublicationRecord;
   diagnostics: PersistedDiagnostic[];
@@ -140,6 +142,7 @@ export interface FinishObservation {
   summary?: { total: number; passed: number; failed: number; skipped: number };
   live?: { completed: number; passed: number; failed: number; skipped: number };
   scenarios: ScenarioRunRecord[];
+  reconciliation?: PersistedReconciliation;
   diagnostics: PersistedDiagnostic[];
   timing?: InvocationTiming;
   bracketEnd?: number;
@@ -162,7 +165,8 @@ export interface DurableExecutionFacts {
   mtpArgs?: string[];
   filter?: string;
   requestedFilter?: string;
-  attribution?: "matcher-v1" | "none";
+  attribution?: "reconciliation-v1" | "matcher-v1" | "none";
+  reconciliation?: PersistedReconciliation;
   targetKeys?: TargetKey[];
   diagnostics?: PersistedDiagnostic[];
   priorExecutionId?: string;
@@ -301,6 +305,7 @@ export function sealExecution(
         total: observation.summary!.total,
       };
   const scenarios = partial ? [] : observation.scenarios.map(copyScenario);
+  const reconciliation = observation.reconciliation ? copyPersisted(observation.reconciliation) : undefined;
   const timing = sealedTiming(observation);
   const requestedFilter = distinctRequestedFilter(context.requested.rawFilter, context.sent.vstestFilter);
   const record: SealedExecutionRecord = {
@@ -325,8 +330,9 @@ export function sealExecution(
       ...(timing.unattributedMs !== undefined ? { unattributedMs: timing.unattributedMs } : {}),
     },
     attributed: {
-      method: partial ? "none" : "matcher-v1",
+      method: partial ? "none" : reconciliation ? "reconciliation-v1" : "matcher-v1",
       scenarios,
+      ...(reconciliation ? { reconciliation } : {}),
     },
     published: copyPublication(publication),
     diagnostics: observation.diagnostics.map(copyDiagnostic),
@@ -369,6 +375,7 @@ export function toHistoryEntry(record: SealedExecutionRecord): RunHistoryEntry {
     mtpMode: record.sent.mtp.mode,
     ...(record.sent.mtp.mode === "resolved" ? { mtpArgs: record.sent.mtp.args.slice() } : {}),
     attribution: record.attributed.method,
+    ...(record.attributed.reconciliation ? { reconciliation: copyPersisted(record.attributed.reconciliation) } : {}),
     diagnostics: record.diagnostics.map(copyDiagnostic),
     ...(record.priorExecutionId ? { priorExecutionId: record.priorExecutionId } : {}),
   };
@@ -386,6 +393,7 @@ export function fromHistoryEntry(entry: RunHistoryEntry): DurableExecutionFacts 
   const publication = publicationFromFields(entry);
   const precision = readPrecision(entry.precision, entry.reason);
   const attribution = readAttribution(entry.attribution, publication?.publication, scenarios.length);
+  const reconciliation = readPersisted(entry.reconciliation);
   const mtp = readMtp(entry.mtpMode, entry.mtpArgs);
   const targetKeys = readTargetKeys(entry.targetKeys);
   const diagnostics = readDiagnostics(entry.diagnostics);
@@ -414,6 +422,7 @@ export function fromHistoryEntry(entry: RunHistoryEntry): DurableExecutionFacts 
       ? { requestedFilter: entry.requestedFilter }
       : {}),
     ...(attribution ? { attribution } : {}),
+    ...(reconciliation ? { reconciliation } : {}),
     ...(targetKeys ? { targetKeys } : {}),
     ...(diagnostics ? { diagnostics } : {}),
     ...(prior ? { priorExecutionId: prior } : {}),
@@ -576,6 +585,7 @@ function copyScenario(record: ScenarioRunRecord): ScenarioRunRecord {
     ...(record.durationMs !== undefined ? { durationMs: record.durationMs } : {}),
     ...(record.errorMessage !== undefined ? { errorMessage: sanitize(record.errorMessage) } : {}),
     ...(record.rowIndex !== undefined ? { rowIndex: record.rowIndex } : {}),
+    ...(record.rowFingerprint !== undefined ? { rowFingerprint: record.rowFingerprint } : {}),
   };
 }
 
@@ -684,6 +694,9 @@ function readScenario(value: ScenarioRunRecord): ScenarioRunRecord[] {
   if (typeof value.rowIndex === "number" && Number.isInteger(value.rowIndex) && value.rowIndex >= 0) {
     scenario.rowIndex = value.rowIndex;
   }
+  if (typeof value.rowFingerprint === "string" && /^[0-9a-f]{64}$/.test(value.rowFingerprint)) {
+    scenario.rowFingerprint = value.rowFingerprint;
+  }
   return [scenario];
 }
 
@@ -707,8 +720,8 @@ function readAttribution(
   attribution: RunHistoryEntry["attribution"],
   publication: PublicationRecord["publication"] | undefined,
   scenarioCount: number,
-): "matcher-v1" | "none" | undefined {
-  if (attribution !== "matcher-v1" && attribution !== "none") {
+): "reconciliation-v1" | "matcher-v1" | "none" | undefined {
+  if (attribution !== "reconciliation-v1" && attribution !== "matcher-v1" && attribution !== "none") {
     return undefined;
   }
   if (attribution === "none" && scenarioCount > 0) {
@@ -718,6 +731,37 @@ function readAttribution(
     return undefined;
   }
   return attribution;
+}
+
+function copyPersisted(value: PersistedReconciliation): PersistedReconciliation {
+  return {
+    version: 1,
+    evidence: value.evidence,
+    integrity: value.integrity,
+    scope: value.scope,
+    canceled: value.canceled,
+    sourceReview: value.sourceReview,
+    ...(value.sourceRevision ? { sourceRevision: value.sourceRevision } : {}),
+    residueTruncated: value.residueTruncated,
+    residueCounts: { ...value.residueCounts },
+    residue: value.residue.map((item) => ({ ...item })),
+  };
+}
+
+function readPersisted(value: PersistedReconciliation | undefined): PersistedReconciliation | undefined {
+  if (!value || value.version !== 1) {
+    return undefined;
+  }
+  if (value.evidence !== "accepted-trx" && value.evidence !== "accepted-cucumber" && value.evidence !== "partial-live") {
+    return undefined;
+  }
+  if (value.sourceReview !== "unchanged" && value.sourceReview !== "modified" && value.sourceReview !== "unverified") {
+    return undefined;
+  }
+  if (!value.residueCounts || !Array.isArray(value.residue)) {
+    return undefined;
+  }
+  return copyPersisted(value);
 }
 
 function readMtp(
@@ -831,6 +875,11 @@ function freezeRecord(record: SealedExecutionRecord): SealedExecutionRecord {
     Object.freeze(scenario);
   }
   Object.freeze(record.attributed.scenarios);
+  if (record.attributed.reconciliation) {
+    Object.freeze(record.attributed.reconciliation.residueCounts);
+    Object.freeze(record.attributed.reconciliation.residue);
+    Object.freeze(record.attributed.reconciliation);
+  }
   Object.freeze(record.attributed);
   Object.freeze(record.published);
   for (const diagnostic of record.diagnostics) {
