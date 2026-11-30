@@ -14,7 +14,7 @@ import {
 } from "../core/runner/dotnetTest";
 import { isTraceEnabled, resetTraceState } from "../core/observability/lifecycleTrace";
 import { executeTestRun, ExecuteTestRunInput, RunDotnetTestFn } from "../core/runner/executeTestRun";
-import { RunTarget } from "../core/runner/filterBuilder";
+import { RunTarget } from "../core/runner/runTarget";
 
 const tempDirs: string[] = [];
 

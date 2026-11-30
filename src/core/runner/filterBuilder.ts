@@ -6,19 +6,7 @@ import {
   buildOutlineRowFilter,
 } from "./filterMapping";
 import { toReqnrollIdentifierPart } from "./reqnrollIdentifier";
-
-export type RunTarget =
-  | { kind: "all" }
-  | { kind: "domain"; group: DomainGroup }
-  | { kind: "feature"; feature: FeatureInfo; ambiguousSource?: boolean }
-  | { kind: "scenario"; feature: FeatureInfo; scenario: ScenarioInfo; ambiguousSource?: boolean }
-  | {
-      kind: "outlineRow";
-      feature: FeatureInfo;
-      scenario: ScenarioInfo;
-      example: OutlineExample;
-    }
-  | { kind: "tag"; tag: string };
+import { RunTarget } from "./runTarget";
 
 /**
  * Builds the value for `dotnet test --filter`.
@@ -74,29 +62,6 @@ function buildScenarioFilter(
   const cls = featureClassName(feature.name, mapping);
   const scenarioId = sanitizeIdentifier(scenario.name);
   return `FullyQualifiedName~${cls}.${scenarioId}`;
-}
-
-/**
- * Combines multiple run targets into a single `dotnet test --filter` value by
- * OR-joining their clauses with `|`. Returns `undefined` (run everything) when
- * there are no targets or any target is "all". Used by the native Test Explorer
- * integration where an arbitrary set of items can be selected.
- */
-export function buildCombinedFilter(
-  targets: RunTarget[],
-  mapping: FilterMappingConfig = DEFAULT_FILTER_MAPPING,
-): string | undefined {
-  if (targets.length === 0 || targets.some((t) => t.kind === "all")) {
-    return undefined;
-  }
-  const clauses: string[] = [];
-  for (const target of targets) {
-    const clause = buildFilter(target, mapping);
-    if (clause && !clauses.includes(clause)) {
-      clauses.push(clause);
-    }
-  }
-  return clauses.length > 0 ? clauses.join("|") : undefined;
 }
 
 /**

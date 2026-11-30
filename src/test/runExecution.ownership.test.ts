@@ -9,8 +9,7 @@ import type { createRunExecutor as CreateRunExecutor, RunExecutionDeps } from ".
 import type { PostRunFeedbackRequest } from "../core/feedback/postRunFeedback";
 import type { DomainGroup, FeatureInfo, OutlineExample, ScenarioInfo } from "../core/gherkin/model";
 import { isTraceEnabled, resetTraceState, startTraceSession } from "../core/observability/lifecycleTrace";
-import type { RunTarget } from "../core/runner/filterBuilder";
-import { resolveExecutionFilter } from "../core/runner/executeTestRun";
+import type { RunTarget } from "../core/runner/runTarget";
 import { PROGRESS_QUIET_AFTER_MS, type LiveProgressState, type TestCompletionEvent } from "../core/runner/liveProgress";
 import {
   abortOwnedRun,
@@ -533,7 +532,7 @@ describe("createRunExecutor — run ownership (Hardening 002/003)", { concurrenc
       };
     }
 
-    it("keeps the same filter for feature, scenario, tag, row, domain, and a combined selection", async () => {
+    it("does not list tests while resolving a selection", async () => {
       const smoke = smokeFeature();
       const greetings = greetingsFeature();
       const commerce = commerceFeature();
@@ -558,16 +557,6 @@ describe("createRunExecutor — run ownership (Hardening 002/003)", { concurrenc
           ],
         },
       ];
-      const expected: Record<string, string> = {
-        feature: "FullyQualifiedName~SmokeFeature",
-        scenario: "FullyQualifiedName~SmokeFeature.SystemIsReady",
-        tag: "Category=smoke",
-        row: '(FullyQualifiedName~SmokeFeature.AddTwoNumbers&DisplayName~first: %221%22, second: %222%22, result: %223%22)',
-        domain:
-          "FullyQualifiedName~E_CommerceFeature|FullyQualifiedName~GreetingsFeature|FullyQualifiedName~SmokeFeature",
-        combined:
-          "FullyQualifiedName~SmokeFeature.SystemIsReady|FullyQualifiedName~GreetingsFeature.WelcomeUser",
-      };
       let listed = 0;
       listTestsModule.listDotnetTestsWithBudget = async () => {
         listed += 1;
@@ -578,14 +567,6 @@ describe("createRunExecutor — run ownership (Hardening 002/003)", { concurrenc
         await h.run(plan.targets.length === 1 ? plan.targets[0] : plan.targets);
         const request = h.executions.at(-1);
         assert.ok(request, plan.name);
-        assert.deepStrictEqual(
-          resolveExecutionFilter({
-            targets: request.targets,
-            filterMapping: request.settings.filterMapping,
-          }),
-          expected[plan.name],
-          plan.name,
-        );
         assert.deepStrictEqual(request.timing?.listTests, [
           { kind: "list-tests", status: "not-applicable" },
         ]);

@@ -82,7 +82,7 @@ Optional `config/.env.<stage>` files are merged into the test process **in memor
 - **Copy Failure Context for AI** puts a structured, sanitized markdown summary of the last failed run on the clipboard. There is no embedded LLM.
 - **Agent mode (MCP):** on VS Code 1.101+ and Cursor, the extension registers a **BDD Pilot** MCP server automatically. Tools:
   - `pilot_discover_bdd` — map features and scenarios
-  - `pilot_build_filter` — build a `dotnet test` filter for a tag, feature, or scenario
+  - `pilot_build_filter` — `filter` is the VSTest clause for a tag, feature, or scenario. `runner` and `mtp` describe the strategy when the observed runner is Microsoft Testing Platform
   - `pilot_failure_context` — read the last failure (Pilot writes `TestResults/bdd-pilot-last-failure.json` after a failed run)
 
   Tool paths are restricted to the workspace root. To run the MCP server from a clone of this repo instead (Claude Desktop, CI), use `npm run pilot:mcp` with [`config/mcp.json.example`](./config/mcp.json.example).

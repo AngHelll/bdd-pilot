@@ -2,7 +2,7 @@ import * as vscode from "vscode";
 import { PilotLocale, t } from "../core/i18n";
 import { FeatureInfo, OutlineExample, ScenarioInfo } from "../core/gherkin/model";
 import { parseFeature } from "../core/gherkin/parser";
-import { RunTarget } from "../core/runner/filterBuilder";
+import { RunTarget } from "../core/runner/runTarget";
 import { codeLensRunsEnabled } from "./codeLensTargets";
 import { isTraceEnabled, trace } from "../core/observability/lifecycleTrace";
 

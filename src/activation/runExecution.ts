@@ -18,7 +18,8 @@ import {
 } from "../core/results/observedTiming";
 import { resolveRunKind, ExecutionOrigin, RunKind } from "../core/results/runHistory";
 import { identityForExecutedTarget } from "./projectIdentity";
-import { RunTarget, selectionHasIndistinguishableOutlineRow } from "../core/runner/filterBuilder";
+import { selectionHasIndistinguishableOutlineRow } from "../core/runner/filterBuilder";
+import { RunTarget } from "../core/runner/runTarget";
 import { collectOutcomeKeysForTargets } from "../core/runner/runScope";
 import { formatRunCanceledLine } from "../core/runner/processTree";
 import {

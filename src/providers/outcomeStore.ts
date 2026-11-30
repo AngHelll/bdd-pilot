@@ -3,7 +3,7 @@ import { sanitizeErrorForStore } from "../core/results/outcomeFeedback";
 import { SkipReason } from "../core/results/skipReason";
 import { StoreEvidence } from "../core/results/resultEvidence";
 import { collectOutcomeKeysForTargets } from "../core/runner/runScope";
-import { RunTarget } from "../core/runner/filterBuilder";
+import { RunTarget } from "../core/runner/runTarget";
 import { TestOutcome } from "../core/results/trxParser";
 
 interface EvidenceBinding {

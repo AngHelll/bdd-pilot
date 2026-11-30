@@ -7,7 +7,7 @@ import {
 import { parseFeatureStepLocations, StepLocation } from "../gherkin/stepLocations";
 import { tagsMatch } from "../gherkin/groupByTag";
 import { effectiveScenarioTags } from "../gherkin/tags";
-import { RunTarget } from "../runner/filterBuilder";
+import { RunTarget } from "../runner/runTarget";
 
 export function shouldSkipBindingGate(rawFilter?: string, targets: RunTarget[] = []): boolean {
   if (rawFilter?.trim()) {

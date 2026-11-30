@@ -2,16 +2,15 @@ import * as vscode from "vscode";
 import {
   canClearDashboardHistory,
   DashboardWebviewCommand,
-  buildRerunFilterFromHistoryEntry,
 } from "../core/results/dashboardActions";
+import { decideHistoryRerun, performRerunDecision, traceRerunRequest } from "../core/runner/rerunDecision";
 import { resolveFlakyFeaturePath } from "../core/results/flakyDashboard";
-import { RunTarget } from "../core/runner/filterBuilder";
+import { RunTarget } from "../core/runner/runTarget";
 import { MessageKey } from "../core/i18n";
 import { ExecutionOrigin, RunKind } from "../core/results/runHistory";
 import { DashboardContext } from "../providers/dashboardPanel";
 import { RunService } from "../providers/runService";
 import { TestTreeProvider } from "../providers/testTreeProvider";
-import { readSettings } from "./extensionSettings";
 import { showRunTerminal } from "./runTerminal";
 
 export type ExecuteRunFn = (
@@ -64,7 +63,7 @@ export function createDashboardCommands(deps: DashboardCommandsDeps) {
           return;
         }
         if (target.kind === "session") {
-          await vscode.commands.executeCommand("bddPilot.rerunFailed");
+          await vscode.commands.executeCommand("bddPilot.rerunFailed", "dashboard");
           return;
         }
         if (!target.entryId) {
@@ -74,16 +73,20 @@ export function createDashboardCommands(deps: DashboardCommandsDeps) {
         if (!entry) {
           return;
         }
-        const filter = buildRerunFilterFromHistoryEntry(
+        const decision = decideHistoryRerun({
           entry,
-          readSettings().filterMapping,
-          deps.treeProvider.getDomains(),
-        );
-        if (!filter) {
-          void vscode.window.showInformationMessage(deps.tr("toast.noFailedRerun"));
-          return;
-        }
-        await deps.executeRun({ kind: "all" }, { rawFilter: filter, origin: "dashboard" });
+          activeProjectKey: ctx.activeProjectKey,
+          domains: deps.treeProvider.getDomains(),
+        });
+        traceRerunRequest("dashboard", decision);
+        await performRerunDecision(decision, {
+          notify: (toast) => {
+            void vscode.window.showInformationMessage(deps.tr(toast));
+          },
+          executeTargets: (targets) => deps.executeRun(targets, { origin: "dashboard" }),
+          executeOpaque: (filter) =>
+            deps.executeRun({ kind: "all" }, { rawFilter: filter, origin: "dashboard" }),
+        });
         return;
       }
       case "clearHistory": {

@@ -14,7 +14,9 @@ interface AnalyzeResult {
 }
 
 function runPilot(args: string[]): { status: number | null; stdout: string; stderr: string } {
-  const result = spawnSync(process.execPath, [CLI, ...args], { cwd: ROOT, encoding: "utf8" });
+  const env = { ...process.env };
+  delete env.DOTNET_TEST_RUNNER;
+  const result = spawnSync(process.execPath, [CLI, ...args], { cwd: ROOT, encoding: "utf8", env });
   return {
     status: result.status,
     stdout: result.stdout ?? "",
@@ -142,9 +144,48 @@ describe("pilot-cli build-filter", () => {
     const { status, stdout } = runPilot(["build-filter", sampleDir, "--tag", "smoke"]);
     assert.strictEqual(status, 0);
 
-    const parsed = JSON.parse(stdout) as { filter: string; scopeLabel: string };
+    const parsed = JSON.parse(stdout) as {
+      filter: string;
+      scopeLabel: string;
+      precision: string;
+      runner: string;
+      mtp?: unknown;
+      context: { snapshot: string; project: string; generator: string; namespace: string; mapping: string };
+    };
     assert.strictEqual(parsed.filter, "Category=smoke");
     assert.strictEqual(parsed.scopeLabel, "@smoke (tag)");
+    assert.strictEqual(parsed.precision, "specific");
+    assert.strictEqual(parsed.runner, "vstest");
+    assert.strictEqual(parsed.mtp, undefined);
+    assert.deepStrictEqual(parsed.context, {
+      snapshot: "disk",
+      project: "single",
+      generator: "reqnroll",
+      namespace: "observed",
+      mapping: "default",
+    });
+    assert.strictEqual(JSON.stringify(parsed).includes(sampleDir), false);
+  });
+
+  it("publishes FeatureTitle for a unique feature and omits MTP args on VSTest", () => {
+    const sampleDir = path.join(ROOT, "samples/minimal-bdd");
+    const { status, stdout } = runPilot([
+      "build-filter",
+      sampleDir,
+      "--feature",
+      "Features/Smoke.feature",
+    ]);
+    assert.strictEqual(status, 0);
+    const parsed = JSON.parse(stdout) as {
+      filter: string;
+      precision: string;
+      runner: string;
+      mtp?: unknown;
+    };
+    assert.strictEqual(parsed.filter, "FeatureTitle=Smoke");
+    assert.strictEqual(parsed.precision, "specific");
+    assert.strictEqual(parsed.runner, "vstest");
+    assert.strictEqual(parsed.mtp, undefined);
   });
 
   it("returns null filter for --all", () => {

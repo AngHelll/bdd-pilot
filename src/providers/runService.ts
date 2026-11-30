@@ -43,7 +43,15 @@ import {
   createDebugTrxFileName,
   resolveTrxPath,
 } from "../core/runner/trxArgs";
-import { RunTarget, buildFilter } from "../core/runner/filterBuilder";
+import { RunTarget } from "../core/runner/runTarget";
+import {
+  assessRerunFinish,
+  decideSessionRerun as decideStoredRerun,
+  RerunDecision,
+  RerunInstall,
+  RerunSlot,
+} from "../core/runner/rerunDecision";
+import { FilterMappingConfig } from "../core/runner/filterMapping";
 import { readProjectSelectionFacts } from "../core/runner/selectionFacts";
 import {
   resolveInvocationSelection,
@@ -58,7 +66,7 @@ import {
   DEBUG_HOST_ENV,
   parseTesthostPids,
 } from "../core/runner/debugAttach";
-import { readTestRunner } from "../core/runner/testRunner";
+import { DotnetTestRunner, readTestRunner } from "../core/runner/testRunner";
 import {
   buildDotnetTestRequest,
   executeTestRun,
@@ -91,7 +99,6 @@ import {
   cloneSessionRunSnapshot,
   SessionRunSnapshot,
 } from "../core/results/sessionRunSnapshot";
-import { matchRunTarget } from "../core/runner/matchRunTarget";
 import { evaluateRun } from "../security/envGuard";
 import { sanitize } from "../security/sanitizer";
 import { BindingGateMode } from "../core/bindings/resolveBindingGateUx";
@@ -203,6 +210,8 @@ interface PendingDebugSession {
   startedAt: number;
   executionId: string;
   timing: InvocationTiming;
+  rerunEpoch: number;
+  runner: DotnetTestRunner;
 }
 
 export class RunService {
@@ -217,8 +226,11 @@ export class RunService {
   readonly onRunCompleted = this._onCompleteRun.event;
 
   private history: RunHistoryEntry[] = [];
-  private lastFailedTargets: RunTarget[] = [];
-  private lastFailedFilter: string | undefined;
+  /** Epoch of the invocation that may install the rerun slot. A late finish cannot write it. */
+  private rerunEpoch = 0;
+  private rerunSlot: RerunSlot = { status: "empty" };
+  /** Project directory of the invocation that installed a ready slot. Used to re-read the runner. */
+  private rerunProjectDir: string | undefined;
   private lastFailedRunSnapshot: LastRunSnapshot | undefined;
   private lastRunSnapshot: SessionRunSnapshot | undefined;
   private lastEffectiveCommand: EffectiveDotnetCommandSnapshot | undefined;
@@ -242,12 +254,25 @@ export class RunService {
     return [...this.history];
   }
 
-  getLastFailedFilter(): string | undefined {
-    return this.lastFailedFilter;
-  }
-
-  getLastFailedTargets(): RunTarget[] {
-    return [...this.lastFailedTargets];
+  /**
+   * Revalidates the slot against the snapshot passed in. A previously enabled
+   * action is not trusted: this is the same function the command calls.
+   */
+  decideSessionRerun(
+    domains: DomainGroup[],
+    activeProjectKey: string | undefined,
+    mapping: FilterMappingConfig,
+  ): RerunDecision {
+    const runner = this.rerunProjectDir
+      ? readTestRunner(this.rerunProjectDir, process.env)
+      : "vstest";
+    return decideStoredRerun({
+      slot: this.rerunSlot,
+      activeProjectKey,
+      domains,
+      runner,
+      mapping,
+    });
   }
 
   getLastFailedRunSnapshot(): LastRunSnapshot | undefined {
@@ -343,6 +368,7 @@ export class RunService {
     }
 
     const executionId = createExecutionId();
+    const rerunEpoch = this.claimRerunEpoch();
     const executed = await executeTestRun({
       selection,
       targets: req.targets,
@@ -410,6 +436,24 @@ export class RunService {
       this._onHistory.fire(this.history);
       this.traceHistory(req, historyEntry);
     }
+    this.commitRerun(
+      rerunEpoch,
+      assessRerunFinish({
+        canceled: executed.canceled,
+        publication: publication?.publication,
+        summary: executed.summary,
+        observedFailed: executed.summary?.failed ?? executed.liveState.failed,
+        projectKey: req.projectKey,
+        runner: selection.runner,
+        mapping: req.settings.filterMapping,
+        rawFilter: req.rawFilter,
+        executedFilter: executed.filter,
+        mtpMode: selection.mtp.mode,
+        targets: req.targets,
+        domains: req.domains ?? [],
+      }),
+      req.projectDir,
+    );
     if (!executed.canceled) {
       this.updateFailedRunSnapshot(
         req,
@@ -519,6 +563,23 @@ export class RunService {
       );
     }
     this.lastFinishUnrecorded = !historyEntry;
+    this.commitRerun(
+      pending.rerunEpoch,
+      assessRerunFinish({
+        canceled: pending.controller.signal.aborted,
+        publication: publication?.publication,
+        summary,
+        projectKey: pending.req.projectKey,
+        runner: pending.runner,
+        mapping: pending.req.settings.filterMapping,
+        rawFilter: pending.req.rawFilter,
+        executedFilter: pending.filter,
+        mtpMode: "legacy",
+        targets: pending.req.targets,
+        domains: pending.req.domains ?? [],
+      }),
+      pending.req.projectDir,
+    );
 
     this.notifyRunCompleted();
 
@@ -658,6 +719,8 @@ export class RunService {
       startedAt,
       executionId,
       timing,
+      rerunEpoch: this.claimRerunEpoch(),
+      runner: selection.runner,
     };
     this.pendingDebug = pending;
     this.debugActive = true;
@@ -775,8 +838,6 @@ export class RunService {
       return undefined;
     }
 
-    this.updateFailedTargetsFromSummary(req, summary);
-
     const clock = invocationClock();
     const entry: RunHistoryEntry = {
       id: facts.executionId,
@@ -854,40 +915,20 @@ export class RunService {
     );
   }
 
-  private updateFailedTargetsFromSummary(req: RunRequest, summary: UnifiedSummary): void {
-    const failedTargets: RunTarget[] = [];
-    for (const r of summary.results) {
-      if (r.outcome !== "failed") {
-        continue;
-      }
-      const match = matchRunTarget(req.targets, r.testName, req.domains ?? []);
-      if (match) {
-        failedTargets.push(match.target);
-      }
-    }
+  private claimRerunEpoch(): number {
+    this.rerunEpoch += 1;
+    return this.rerunEpoch;
+  }
 
-    if (failedTargets.length > 0) {
-      this.lastFailedTargets = failedTargets;
+  private commitRerun(epoch: number, install: RerunInstall, projectDir: string): void {
+    if (epoch !== this.rerunEpoch) {
+      return;
     }
-
-    const failedResults = summary.results.filter((r) => r.outcome === "failed");
-    if (failedResults.length > 0) {
-      this.lastFailedFilter = failedResults
-        .map((r) => {
-          const match = matchRunTarget(req.targets, r.testName, req.domains ?? []);
-          if (match) {
-            const clause = buildFilter(match.target, req.settings.filterMapping);
-            if (clause) {
-              return clause;
-            }
-          }
-          return `FullyQualifiedName~${shortTestName(r.testName)}`;
-        })
-        .filter((clause, i, arr) => arr.indexOf(clause) === i)
-        .join("|");
-    } else {
-      this.lastFailedFilter = undefined;
+    if (install.action === "keep") {
+      return;
     }
+    this.rerunSlot = install.slot;
+    this.rerunProjectDir = install.slot.status === "ready" ? projectDir : undefined;
   }
 
   buildFailureMessage(projectDir: string, errorMessage?: string): vscode.TestMessage {
@@ -1250,11 +1291,6 @@ function sanitizeScenarioRecords(records: ScenarioRunRecord[]): ScenarioRunRecor
     ...record,
     errorMessage: sanitizeStoredError(record.errorMessage),
   }));
-}
-
-function shortTestName(fqn: string): string {
-  const parts = fqn.split(".");
-  return parts[parts.length - 1] ?? fqn;
 }
 
 function toAbsoluteTrxPath(trxPath: string | undefined): string | undefined {

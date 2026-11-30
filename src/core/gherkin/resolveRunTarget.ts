@@ -1,5 +1,5 @@
 import * as path from "path";
-import type { RunTarget } from "../runner/filterBuilder";
+import type { RunTarget } from "../runner/runTarget";
 import { DomainGroup, FeatureInfo, ScenarioInfo } from "./model";
 
 /** Match a stub feature (e.g. CodeLens metadata) to discovered domain data. */

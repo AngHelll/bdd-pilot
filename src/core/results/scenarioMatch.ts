@@ -177,7 +177,7 @@ function pickOutlineExample(testName: string, examples: OutlineExample[]): Outli
   }
   const pickle = pickleIndexFromTestName(testName);
   if (hits.length === 0) {
-    if (pickle === undefined) {
+    if (pickle === undefined || theoryNamesBusinessCells(testName)) {
       return undefined;
     }
     return examples.find((ex) => ex.rowIndex === pickle);
@@ -186,6 +186,16 @@ function pickOutlineExample(testName: string, examples: OutlineExample[]): Outli
     return undefined;
   }
   return hits.find((ex) => ex.rowIndex === pickle);
+}
+
+/**
+ * `__pickleIndex` only separates rows whose business cells already matched.
+ * A parsed theory that names cells and matches none of them is a rejection,
+ * including when the caller passes a single Examples row.
+ */
+function theoryNamesBusinessCells(testName: string): boolean {
+  const parsed = parseTheoryDisplayName(theoryCandidateFromTestName(testName));
+  return !!parsed && businessTheoryParams(parsed.params).length > 0;
 }
 
 /**

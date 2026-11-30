@@ -7,7 +7,7 @@ import {
   tailOutputLines,
 } from "../core/diagnostics/aiFailureContext";
 import { FeatureInfo, OutlineExample, ScenarioInfo } from "../core/gherkin/model";
-import { RunTarget } from "../core/runner/filterBuilder";
+import { RunTarget } from "../core/runner/runTarget";
 
 function baseSnapshot(overrides: Partial<LastRunSnapshot> = {}): LastRunSnapshot {
   return {

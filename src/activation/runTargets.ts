@@ -1,4 +1,4 @@
-import { RunTarget } from "../core/runner/filterBuilder";
+import { RunTarget } from "../core/runner/runTarget";
 import {
   DomainNode,
   FeatureNode,

@@ -43,12 +43,11 @@ import { TestOutcome } from "../core/results/trxParser";
 import { analyzeDotnetOutput, AnalyzeDotnetOutputOptions } from "../core/diagnostics/analyzer";
 import { classifyRunCompletion, RunCompletionKind } from "../core/diagnostics/runOutcomeClass";
 import { t } from "../core/i18n";
-import { RunTarget, buildCombinedFilter } from "../core/runner/filterBuilder";
+import { RunTarget } from "../core/runner/runTarget";
 import {
   detectBuildFileLock,
   formatBuildFileLockHintLine,
 } from "../core/runner/buildFileLockHint";
-import { DEFAULT_FILTER_MAPPING } from "../core/runner/filterMapping";
 import { estimateTestCount } from "../core/runner/runEstimate";
 import { LiveProgressState, TestCompletionEvent } from "../core/runner/liveProgress";
 import { outlineRowKey, scenarioKey, collectOutcomeKeysForTargets } from "../core/runner/runScope";
@@ -1084,15 +1083,3 @@ function setSkippedDescription(
   item.description = appendSkipReasonToDescription(base, reason, opts.locale);
 }
 
-/** Re-run only scenarios that failed in the last run (Test Explorer helper). */
-export function buildRerunFailedFilter(
-  runService: RunService,
-  mapping = DEFAULT_FILTER_MAPPING,
-): string | undefined {
-  const filter = runService.getLastFailedFilter();
-  if (filter) {
-    return filter;
-  }
-  const targets = runService.getLastFailedTargets();
-  return targets.length > 0 ? buildCombinedFilter(targets, mapping) : undefined;
-}

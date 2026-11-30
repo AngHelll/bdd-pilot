@@ -5,7 +5,7 @@ import {
   findOutlineExampleMatchInFeature,
   matchesScenarioInFeature,
 } from "../results/scenarioMatch";
-import { RunTarget } from "./filterBuilder";
+import { RunTarget } from "./runTarget";
 
 export interface RunTargetMatch {
   target: RunTarget;

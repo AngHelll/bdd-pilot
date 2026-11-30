@@ -1,6 +1,6 @@
 import * as path from "path";
 import { analyzeDotnetOutput, AnalyzeDotnetOutputOptions } from "./analyzer";
-import { RunTarget } from "../runner/filterBuilder";
+import { RunTarget } from "../runner/runTarget";
 import { TrxSummary } from "../results/trxParser";
 import { sanitize } from "../../security/sanitizer";
 

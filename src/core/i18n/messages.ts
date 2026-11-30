@@ -301,6 +301,8 @@ const EN = {
     "Dashboard opened. Run tests from the BDD Pilot tree to record history here.",
   "toast.noActiveRun": "No test run is currently active.",
   "toast.noFailedRerun": "No failed tests from the last run to re-run.",
+  "toast.rerunUnavailable":
+    "The last run had failures, but their selection cannot be recovered.",
   "toast.profileSaved": 'Saved profile "{name}".',
   "toast.profileRemoved": 'Removed profile "{name}".',
   "toast.noProfilesRun":
@@ -908,6 +910,8 @@ const ES: Record<keyof typeof EN, string> = {
     "Panel abierto. Ejecuta tests desde el árbol BDD Pilot para registrar historial aquí.",
   "toast.noActiveRun": "No hay ninguna ejecución de tests activa.",
   "toast.noFailedRerun": "No hay tests fallidos en la última ejecución para reintentar.",
+  "toast.rerunUnavailable":
+    "La última ejecución tuvo fallos, pero no se puede recuperar su selección.",
   "toast.profileSaved": 'Perfil "{name}" guardado.',
   "toast.profileRemoved": 'Perfil "{name}" eliminado.',
   "toast.noProfilesRun":

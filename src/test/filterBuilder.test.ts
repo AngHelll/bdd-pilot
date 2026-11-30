@@ -1,13 +1,12 @@
 import * as assert from "assert";
 import { describe, it } from "node:test";
 import {
-  buildCombinedFilter,
   buildFilter,
   featureClassName,
   sanitizeIdentifier,
   selectionHasIndistinguishableOutlineRow,
-  RunTarget,
 } from "../core/runner/filterBuilder";
+import { RunTarget } from "../core/runner/runTarget";
 import { FeatureInfo, OutlineExample, ScenarioInfo } from "../core/gherkin/model";
 
 const feature: FeatureInfo = {
@@ -53,22 +52,6 @@ describe("filterBuilder", () => {
     assert.strictEqual(featureClassName("Buying Power"), "BuyingPowerFeature");
     // Already ends with Feature -> not doubled.
     assert.strictEqual(featureClassName("Login Feature"), "LoginFeature");
-  });
-
-  it("buildCombinedFilter ORs unique clauses and treats empty/all as run-all", () => {
-    assert.strictEqual(buildCombinedFilter([]), undefined);
-    assert.strictEqual(buildCombinedFilter([{ kind: "all" }, { kind: "tag", tag: "P0" }]), undefined);
-
-    const scenario2: ScenarioInfo = { name: "Another scenario", tags: [], line: 20, isOutline: false };
-    const combined = buildCombinedFilter([
-      { kind: "scenario", feature, scenario },
-      { kind: "scenario", feature, scenario: scenario2 },
-      { kind: "scenario", feature, scenario },
-    ]);
-    assert.strictEqual(
-      combined,
-      "FullyQualifiedName~BuyingPowerFeature.RetrieveBuyingPowerForValidAccount|FullyQualifiedName~BuyingPowerFeature.AnotherScenario",
-    );
   });
 
   it("sanitizeIdentifier pascal-cases and strips symbols", () => {
@@ -179,39 +162,6 @@ describe("filterBuilder", () => {
       "(FullyQualifiedName~RowSelectionFeature.SecondOperation&DisplayName~period: %22day%22)",
     );
     assert.notStrictEqual(first, second);
-    assert.strictEqual(
-      buildCombinedFilter([day("First operation"), day("Second operation")]),
-      `${first}|${second}`,
-    );
-  });
-
-  it("ORs two different rows of one scenario without collapsing to the scenario", () => {
-    const outline: ScenarioInfo = {
-      name: "Read items",
-      tags: [],
-      line: 2,
-      isOutline: true,
-    };
-    const row = (value: string, rowIndex: number): RunTarget => ({
-      kind: "outlineRow",
-      feature,
-      scenario: outline,
-      example: {
-        rowIndex,
-        line: 8 + rowIndex,
-        headers: ["kind"],
-        values: [value],
-        label: `kind=${value}`,
-      },
-    });
-    const combined = buildCombinedFilter([row("a", 0), row("b", 1)]);
-    assert.ok(combined?.startsWith("(FullyQualifiedName~BuyingPowerFeature.ReadItems&"));
-    assert.ok(combined?.includes("|"));
-    assert.ok(!combined?.endsWith("FullyQualifiedName~BuyingPowerFeature.ReadItems"));
-    assert.strictEqual(
-      combined,
-      "(FullyQualifiedName~BuyingPowerFeature.ReadItems&DisplayName~kind: %22a%22)|(FullyQualifiedName~BuyingPowerFeature.ReadItems&DisplayName~kind: %22b%22)",
-    );
   });
 
   it("reports identical cells in one scenario and ignores the same cells in another", () => {

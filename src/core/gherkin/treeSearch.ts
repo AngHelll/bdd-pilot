@@ -1,7 +1,7 @@
 import { tagsMatch } from "./groupByTag";
 import { DomainGroup, FeatureInfo, ScenarioInfo } from "./model";
 import { effectiveScenarioTags } from "./tags";
-import { RunTarget } from "../runner/filterBuilder";
+import { RunTarget } from "../runner/runTarget";
 
 export const TREE_SEARCH_WORKSPACE_KEY = "bddPilot.treeSearchQuery";
 export const FILTER_CHIP_MAX_LEN = 40;

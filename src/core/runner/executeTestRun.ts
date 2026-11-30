@@ -13,8 +13,7 @@ import {
 import { ResultAcceptance } from "../results/resultAcceptance";
 import { ScenarioRunRecord } from "../results/runHistory";
 import { sanitize } from "../../security/sanitizer";
-import { RunTarget, buildCombinedFilter } from "./filterBuilder";
-import { FilterMappingConfig } from "./filterMapping";
+import { RunTarget } from "./runTarget";
 import { LiveProgressParser, LiveProgressState, TestCompletionEvent } from "./liveProgress";
 import { matchRunTarget } from "./matchRunTarget";
 import { isTraceEnabled, operationIdFrom, trace, withResultContext } from "../observability/lifecycleTrace";
@@ -37,22 +36,6 @@ export type RunDotnetTestFn = (
   callbacks: RunCallbacks,
   signal: AbortSignal,
 ) => Promise<RunResult>;
-
-export interface ExecutionFilterInput {
-  rawFilter?: string;
-  targets: RunTarget[];
-  filterMapping: FilterMappingConfig;
-}
-
-/** Same filter `RunService` sends to `dotnet test`. Empty `rawFilter` falls through. */
-export function resolveExecutionFilter(input: ExecutionFilterInput): string | undefined {
-  return (
-    input.rawFilter?.trim() ||
-    (input.targets.length === 0 || input.targets.some((target) => target.kind === "all")
-      ? undefined
-      : buildCombinedFilter(input.targets, input.filterMapping))
-  );
-}
 
 export interface DotnetTestRequestInput {
   settings: RunnerSettings;

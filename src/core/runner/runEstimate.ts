@@ -3,7 +3,7 @@ import { tagsMatch } from "../gherkin/groupByTag";
 import { effectiveScenarioTags } from "../gherkin/tags";
 import { discoverDomains } from "../gherkin/discovery";
 import { resolveFeatureInDomains, resolveScenarioInDomains } from "../gherkin/resolveRunTarget";
-import { RunTarget } from "./filterBuilder";
+import { RunTarget } from "./runTarget";
 
 /**
  * Counts executable tests for a run scope (outline rows count individually).

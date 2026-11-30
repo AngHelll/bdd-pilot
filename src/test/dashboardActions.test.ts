@@ -2,10 +2,9 @@ import * as assert from "assert";
 import { describe, it } from "node:test";
 import { LastRunSnapshot } from "../core/diagnostics/aiFailureContext";
 import { DomainGroup } from "../core/gherkin/model";
-import { DEFAULT_FILTER_MAPPING } from "../core/runner/filterMapping";
+import { decideHistoryRerun } from "../core/runner/rerunDecision";
 import {
   buildDashboardActionsViewModel,
-  buildRerunFilterFromHistoryEntry,
   canRerunFailedForTarget,
   canClearDashboardHistory,
   parseDashboardWebviewMessage,
@@ -52,9 +51,10 @@ describe("dashboardActions", () => {
     assert.strictEqual(target?.entryId, "c");
   });
 
-  it("buildRerunFilterFromHistoryEntry ORs failed scenario clauses", () => {
+  it("history rerun resolves both failed scenarios when the project matches", () => {
     const entry = makeHistoryEntry("1", {
       failed: 2,
+      projectKey: "proj/App.csproj",
       scenarios: [
         {
           featurePath: "/proj/Features/Smoke.feature",
@@ -70,30 +70,59 @@ describe("dashboardActions", () => {
         },
       ],
     });
-    const filter = buildRerunFilterFromHistoryEntry(entry, DEFAULT_FILTER_MAPPING, domains);
-    assert.ok(filter?.includes("FullyQualifiedName~SmokeFeature.AddTwoNumbers"));
-    assert.ok(filter?.includes("|"));
+    const withOther = domains.map((group) => ({
+      ...group,
+      features: group.features.map((feature) => ({
+        ...feature,
+        scenarios: [
+          ...feature.scenarios,
+          { name: "Other", tags: [], line: 10, isOutline: false },
+        ],
+      })),
+    }));
+    const decision = decideHistoryRerun({
+      entry,
+      activeProjectKey: "proj/App.csproj",
+      domains: withOther,
+    });
+    assert.strictEqual(decision.kind, "resolved-intent");
+    if (decision.kind === "resolved-intent") {
+      assert.strictEqual(decision.targets.length, 2);
+      assert.ok(decision.targets.every((target) => target.kind === "scenario"));
+    }
   });
 
-  it("canRerunFailedForTarget uses session filter for session target", () => {
+  it("canRerunFailedForTarget follows the session decision", () => {
     const target = resolveDashboardActionTarget([], baseSnapshot())!;
     assert.strictEqual(
-      canRerunFailedForTarget(target, "FullyQualifiedName~Foo", undefined, domains, DEFAULT_FILTER_MAPPING),
+      canRerunFailedForTarget(
+        target,
+        { kind: "resolved-intent", targets: [{ kind: "tag", tag: "smoke" }] },
+        undefined,
+        domains,
+        "proj/App.csproj",
+      ),
       true,
     );
     assert.strictEqual(
-      canRerunFailedForTarget(target, undefined, undefined, domains, DEFAULT_FILTER_MAPPING),
+      canRerunFailedForTarget(
+        target,
+        { kind: "unavailable", reason: "no-failure" },
+        undefined,
+        domains,
+        "proj/App.csproj",
+      ),
       false,
     );
   });
 
   it("buildDashboardActionsViewModel disables copy for history target", () => {
-    const history = [makeHistoryEntry("1", { failed: 1 })];
+    const history = [makeHistoryEntry("1", { failed: 1, projectKey: "proj/App.csproj" })];
     const vm = buildDashboardActionsViewModel({
       history,
-      sessionRerunFilter: undefined,
+      sessionDecision: { kind: "unavailable", reason: "no-failure" },
+      activeProjectKey: "proj/App.csproj",
       domains,
-      filterMapping: DEFAULT_FILTER_MAPPING,
       aiEnabled: true,
     });
     assert.strictEqual(vm.target?.kind, "history");
@@ -130,6 +159,7 @@ function makeHistoryEntry(
   opts: {
     failed?: number;
     status?: "completed" | "canceled";
+    projectKey?: string;
     scenarios?: RunHistoryEntry["scenarios"];
   } = {},
 ): RunHistoryEntry {
@@ -143,6 +173,7 @@ function makeHistoryEntry(
     skipped: 0,
     total: opts.failed ?? 1,
     status: opts.status,
+    ...(opts.projectKey ? { projectKey: opts.projectKey } : {}),
     scenarios: opts.scenarios ?? [
       {
         featurePath: "/proj/Features/Smoke.feature",

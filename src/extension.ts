@@ -9,7 +9,7 @@ import { summarizeOutcomeStore } from "./core/results/outcomeStoreSummary";
 import { RehydrateNotice } from "./core/results/rehydrateNotice";
 import { RunHistoryEntry } from "./core/results/runHistory";
 import { createPilotRunApi, PilotRunApiV1 } from "./api";
-import { RunTarget } from "./core/runner/filterBuilder";
+import { RunTarget } from "./core/runner/runTarget";
 import { formatProgressCount, LiveProgressState } from "./core/runner/liveProgress";
 import { pickPrimaryDiagnostic } from "./core/diagnostics/primaryDiagnostic";
 import { resolveDashboardPrimaryDiagnostic } from "./core/results/dashboardDiagnostic";
@@ -43,7 +43,7 @@ import { RunService } from "./providers/runService";
 import { StatusBar } from "./providers/statusBar";
 import { TestTreeProvider, readTreeGroupBy } from "./providers/testTreeProvider";
 import { OutcomeStore } from "./providers/outcomeStore";
-import { createManagedController, buildRerunFailedFilter } from "./providers/testController";
+import { createManagedController } from "./providers/testController";
 import { createDashboardCommands } from "./activation/dashboardCommands";
 import {
   readAiSettings,
@@ -252,6 +252,8 @@ export function activate(context: vscode.ExtensionContext): PilotRunApiV1 {
   const buildDashboardContext = (summary = buildPilotSummaryFromState()): DashboardContext => {
     const settings = readSettings();
     const sessionSnapshot = runService.getLastFailedRunSnapshot();
+    const activeProjectKey = identityForExecutedTarget(projectHub.getProjectContext()?.testTarget)?.projectKey;
+    const domains = treeProvider.getDomains();
     return {
       lastKnown: summary.lastKnown,
       rehydrateNotice: summary.rehydrateNotice,
@@ -262,8 +264,9 @@ export function activate(context: vscode.ExtensionContext): PilotRunApiV1 {
       actions: buildDashboardActionsViewModel({
         history: runService.getHistory(),
         sessionSnapshot,
-        sessionRerunFilter: buildRerunFailedFilter(runService, settings.filterMapping),
-        domains: treeProvider.getDomains(),
+        sessionDecision: runService.decideSessionRerun(domains, activeProjectKey, settings.filterMapping),
+        activeProjectKey,
+        domains,
         filterMapping: settings.filterMapping,
         aiEnabled: readAiSettings().enabled,
       }),
@@ -583,6 +586,8 @@ export function activate(context: vscode.ExtensionContext): PilotRunApiV1 {
     tr,
     copyFailureContextForAi,
     getDomains: () => treeProvider.getDomains(),
+    getActiveProjectKey: () =>
+      identityForExecutedTarget(projectHub.getProjectContext()?.testTarget)?.projectKey,
   });
 
   const notifyPostRunFeedback = (request: PostRunFeedbackRequest) =>

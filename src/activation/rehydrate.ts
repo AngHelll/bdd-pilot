@@ -3,7 +3,7 @@ import * as vscode from "vscode";
 import { maybeWriteLastFailureArtifactFromRehydrate } from "../core/diagnostics/lastFailureArtifact";
 import { tryBuildRehydratedFailureSnapshot } from "../core/diagnostics/failureSnapshotFromArtifacts";
 import { RehydrateNotice } from "../core/results/rehydrateNotice";
-import { RunTarget } from "../core/runner/filterBuilder";
+import { RunTarget } from "../core/runner/runTarget";
 import { acceptedSummary, loadRunResults, UnifiedSummary } from "../core/results/resultLoader";
 import { buildPublication, restoredEvidence } from "../core/results/resultEvidence";
 import { TreeMappingReport } from "../core/results/trxTreeMapping";

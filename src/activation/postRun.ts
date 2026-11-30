@@ -30,7 +30,7 @@ import { selectContextualTrx } from "../core/results/historyContext";
 import { selectStoredFailureSnapshot } from "../core/diagnostics/failureSnapshotScope";
 import { identityForExecutedTarget } from "./projectIdentity";
 import { TestResult } from "../core/results/trxParser";
-import { buildRerunFailedFilter, ProjectContext } from "../providers/testController";
+import { ProjectContext } from "../providers/testController";
 import { LocaleService } from "../providers/localeService";
 import { RunService } from "../providers/runService";
 import {
@@ -51,6 +51,7 @@ export interface PostRunDeps {
   tr: (key: MessageKey, params?: Record<string, string | number>) => string;
   copyFailureContextForAi: () => Promise<void>;
   getDomains: () => DomainGroup[];
+  getActiveProjectKey: () => string | undefined;
 }
 
 export function createPostRunHandlers(deps: PostRunDeps) {
@@ -95,7 +96,7 @@ export function createPostRunHandlers(deps: PostRunDeps) {
       } else if (choice === deps.tr("action.jumpToFailure")) {
         void vscode.commands.executeCommand("bddPilot.jumpToFirstFailure");
       } else if (choice === deps.tr("action.rerunFailed")) {
-        void vscode.commands.executeCommand("bddPilot.rerunFailed");
+        void vscode.commands.executeCommand("bddPilot.rerunFailed", "post-run");
       } else if (choice === deps.tr("action.copyForAi")) {
         void deps.copyFailureContextForAi();
       }
@@ -144,7 +145,12 @@ export function createPostRunHandlers(deps: PostRunDeps) {
           : undefined,
       },
       toastMode: readPostRunToast(),
-      canRerunFailed: !!buildRerunFailedFilter(deps.runService, readSettings().filterMapping),
+      canRerunFailed:
+        deps.runService.decideSessionRerun(
+          deps.getDomains(),
+          deps.getActiveProjectKey(),
+          readSettings().filterMapping,
+        ).kind !== "unavailable",
       canCopyForAi: readAiSettings().enabled && !!deps.runService.getLastFailedRunSnapshot(),
       failureTriage,
     });

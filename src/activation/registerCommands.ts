@@ -5,7 +5,7 @@ import { buildModeHubPickItems, buildStageHubPickItems } from "../core/config/hu
 import { ParallelismMode, Stage, isMode, isStage } from "../core/config/types";
 import { shouldConfirmSearchRunCap } from "../core/gherkin/treeSearch";
 import { shouldRediscoverFeatures } from "../core/gherkin/treePresentation";
-import { RunTarget } from "../core/runner/filterBuilder";
+import { RunTarget } from "../core/runner/runTarget";
 import { MessageKey } from "../core/i18n";
 import { getLastMappingReport } from "../core/results/lastMappingReport";
 import {
@@ -23,7 +23,7 @@ import {
 import { getLastFailureTriage } from "../core/diagnostics/lastFailureTriage";
 import { FailureBucket } from "../core/diagnostics/classifyFailedTests";
 import { REVIEW_BUCKET_ORDER } from "../core/diagnostics/failureTriage";
-import { buildRerunFailedFilter } from "../providers/testController";
+import { performRerunDecision, traceRerunRequest } from "../core/runner/rerunDecision";
 import {
   DEBUG_TERMINATE_GRACE_MS,
   resolveCancelIntent,
@@ -492,13 +492,23 @@ export function registerExtensionCommands(deps: RegisterCommandsDeps): vscode.Di
       await deps.executeRun(target, { debug: !!debug, origin: "codeLens" });
     }),
 
-    vscode.commands.registerCommand("bddPilot.rerunFailed", async () => {
-      const filter = buildRerunFailedFilter(deps.runService, readSettings().filterMapping);
-      if (!filter) {
-        void vscode.window.showInformationMessage(deps.tr("toast.noFailedRerun"));
-        return;
-      }
-      await deps.executeRun({ kind: "all" }, { rawFilter: filter, origin: "command" });
+    vscode.commands.registerCommand("bddPilot.rerunFailed", async (surface?: unknown) => {
+      const dashboard = deps.buildDashboardContext();
+      const decision = deps.runService.decideSessionRerun(
+        deps.treeProvider.getDomains(),
+        dashboard.activeProjectKey,
+        readSettings().filterMapping,
+      );
+      const origin = surface === "dashboard" || surface === "post-run" ? surface : "command";
+      traceRerunRequest(origin, decision);
+      await performRerunDecision(decision, {
+        notify: (toast) => {
+          void vscode.window.showInformationMessage(deps.tr(toast));
+        },
+        executeTargets: (targets) => deps.executeRun(targets, { origin: "command" }),
+        executeOpaque: (filter) =>
+          deps.executeRun({ kind: "all" }, { rawFilter: filter, origin: "command" }),
+      });
     }),
 
     vscode.commands.registerCommand("bddPilot.saveProfile", async () => {

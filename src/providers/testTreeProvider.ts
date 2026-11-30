@@ -110,7 +110,7 @@ import {
   selectLiveMatchCandidates,
 } from "../core/results/liveMatchIndex";
 import { TestOutcome, TrxSummary } from "../core/results/trxParser";
-import { RunTarget } from "../core/runner/filterBuilder";
+import { RunTarget } from "../core/runner/runTarget";
 import {
   collectOutcomeKeysForTargets,
   outlineRowKey,

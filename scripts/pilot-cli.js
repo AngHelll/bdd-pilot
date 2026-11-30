@@ -192,12 +192,8 @@ function runBuildFilter(args) {
   const parsed = parseBuildFilterArgs(args);
   resolveExistingDir(parsed.projectDir);
 
-  const { resolveCliFilterTarget, CliFilterNotFoundError } = requireOutTest(
-    SCRIPT_DIR,
-    "core/runner/cliFilterTarget",
-  );
-  const { buildFilter } = requireOutTest(SCRIPT_DIR, "core/runner/filterBuilder");
-  const { DEFAULT_FILTER_MAPPING } = requireOutTest(SCRIPT_DIR, "core/runner/filterMapping");
+  const { CliFilterNotFoundError } = requireOutTest(SCRIPT_DIR, "core/runner/cliFilterTarget");
+  const { resolveCliBuildFilter } = requireOutTest(SCRIPT_DIR, "core/runner/cliSelection");
 
   let opts;
   if (parsed.all) {
@@ -208,9 +204,9 @@ function runBuildFilter(args) {
     opts = { kind: "feature", featurePath: parsed.feature, scenarioName: parsed.scenario };
   }
 
-  let resolved;
+  let result;
   try {
-    resolved = resolveCliFilterTarget(parsed.projectDir, opts);
+    result = resolveCliBuildFilter(parsed.projectDir, opts, process.env);
   } catch (err) {
     if (err instanceof CliFilterNotFoundError) {
       console.error(`error: ${err.message}`);
@@ -219,13 +215,7 @@ function runBuildFilter(args) {
     throw err;
   }
 
-  const filter = buildFilter(resolved.target, DEFAULT_FILTER_MAPPING) ?? null;
-  emitJson({
-    filter,
-    scopeLabel: resolved.scopeLabel,
-    mapping: { ...DEFAULT_FILTER_MAPPING },
-    warnings: [],
-  });
+  emitJson(result);
 }
 
 function parseFailureContextArgs(args) {

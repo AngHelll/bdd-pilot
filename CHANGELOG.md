@@ -6,6 +6,12 @@ Versioning: [Semver](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.84.0] — 2026-11-30
+
+### Changed
+- **Selection** — A run, `build-filter`, and `pilot_build_filter` share one selection. `filter` stays the VSTest clause, or null when nothing is filtered. `precision` says whether that clause is specific, approximate, or unknown. `runner` and `mtp` are included only for the runner that was observed. Resolved MTP arguments stay separate from the VSTest clause. A specific clause is what is sent before the process. It does not show which tests the runner executed.
+- **Rerun** — Rerun Failed uses a recovered row selection when those rows still belong to the open project, or repeats an opaque filter only when every recorded result of that invocation failed. Failed outline rows from a suite, feature, domain, or tag run are selected again as those rows. The row match is the same cell match the tree uses. A runner index such as `__pickleIndex` does not create a second row when the cells do not match, and two listings of the same feature file are one identity. A row that cannot be identified is not expanded to its scenario, and the suite is not run in its place. When no reliable selection can be recovered, Pilot says so and does not start a run. A history entry without a project, or an outline without a row, stays unavailable. The choice lasts for the current window and is cleared on reload. A late finish from an older run does not replace the choice of a newer run. With lifecycle trace on, a rerun request records its surface and decision, and whether an ambiguous target was found while attributing results or while checking that the target still exists.
+
 ## [1.83.0] — 2026-11-29
 
 ### Changed

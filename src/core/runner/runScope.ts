@@ -6,7 +6,7 @@ import {
   resolveScenarioInDomains,
 } from "../gherkin/resolveRunTarget";
 import { effectiveScenarioTags } from "../gherkin/tags";
-import { RunTarget } from "./filterBuilder";
+import { RunTarget } from "./runTarget";
 
 export function scenarioKey(feature: FeatureInfo, scenario: ScenarioInfo): string {
   return `${feature.filePath}::${scenario.line}::${scenario.name}`;

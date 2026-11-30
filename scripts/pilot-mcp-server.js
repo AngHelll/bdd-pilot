@@ -54,7 +54,7 @@ server.registerTool(
 server.registerTool(
   "pilot_build_filter",
   {
-    description: `Build a Reqnroll/xUnit dotnet test --filter for a tag, feature, scenario, or all tests. ${READ_ONLY_NOTICE}`,
+    description: `Build a selection strategy for a tag, feature, scenario, or all tests. filter is the VSTest clause. runner and mtp describe the observed runner. ${READ_ONLY_NOTICE}`,
     inputSchema: {
       projectDir: z.string().describe(`BDD project root directory. ${pathHint}`),
       scope: z.enum(["all", "tag", "feature", "scenario"]).describe("Run scope kind"),

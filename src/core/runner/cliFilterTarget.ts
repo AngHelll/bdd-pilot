@@ -1,9 +1,9 @@
 import * as path from "path";
 import { RUN_SCOPE_ALL_TESTS_LABEL, formatRunTargetScopeLabels } from "../diagnostics/aiFailureContext";
 import { discoverDomains } from "../gherkin/discovery";
-import { FeatureInfo } from "../gherkin/model";
+import { DomainGroup, FeatureInfo } from "../gherkin/model";
 import { groupByTag, tagsMatch } from "../gherkin/groupByTag";
-import { RunTarget } from "./filterBuilder";
+import { RunTarget } from "./runTarget";
 
 export type CliFilterOptions =
   | { kind: "all" }
@@ -48,6 +48,7 @@ function findFeatureByPath(
 export function resolveCliFilterTarget(
   projectDir: string,
   opts: CliFilterOptions,
+  discovered?: DomainGroup[],
 ): { target: RunTarget; scopeLabel: string } {
   const absProjectDir = path.resolve(projectDir);
 
@@ -55,7 +56,7 @@ export function resolveCliFilterTarget(
     return { target: { kind: "all" }, scopeLabel: RUN_SCOPE_ALL_TESTS_LABEL };
   }
 
-  const domains = discoverDomains(absProjectDir);
+  const domains = discovered ?? discoverDomains(absProjectDir);
 
   if (opts.kind === "tag") {
     const normalizedTag = opts.tag.trim().replace(/^@/, "");

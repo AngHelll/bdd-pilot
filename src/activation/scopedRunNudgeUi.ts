@@ -2,7 +2,7 @@ import * as vscode from "vscode";
 import { DomainGroup } from "../core/gherkin/model";
 import { TagGroup } from "../core/gherkin/groupByTag";
 import { MessageKey } from "../core/i18n";
-import { RunTarget } from "../core/runner/filterBuilder";
+import { RunTarget } from "../core/runner/runTarget";
 import {
   countLeavesInDomain,
   countLeavesInTagGroup,

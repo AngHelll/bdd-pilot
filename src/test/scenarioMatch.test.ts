@@ -158,6 +158,21 @@ describe("scenarioMatch Theory outline", () => {
     );
   });
 
+  it("does not let a 1-based pickle index accept a row the cells rejected", () => {
+    const observed =
+      'Add two numbers(first: "1", second: "2", result: "3", __pickleIndex: "1", exampleTags: [])';
+    assert.strictEqual(matchesOutlineExampleRow(observed, row0), true);
+    assert.strictEqual(matchesOutlineExampleRow(observed, row1), false);
+    assert.strictEqual(
+      findOutlineExampleMatchInFeature(observed, feature, scenario, [row1])?.rowIndex,
+      undefined,
+    );
+    assert.strictEqual(
+      findOutlineExampleMatchInFeature(observed, feature, scenario, [row0, row1])?.rowIndex,
+      0,
+    );
+  });
+
   it("matches color rows 1:1 ignoring runner metadata params", () => {
     const colorRows = ["red", "blue", "green"].map((color, rowIndex) => ({
       rowIndex,

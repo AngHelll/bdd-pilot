@@ -10,9 +10,11 @@ import {
   resolveLastFailureLogPath,
 } from "../core/diagnostics/lastFailureArtifact";
 import { formatRunTargetScopeLabels } from "../core/diagnostics/aiFailureContext";
-import { FeatureInfo, OutlineExample, ScenarioInfo } from "../core/gherkin/model";
+import { discoverDomains } from "../core/gherkin/discovery";
+import { DomainGroup, FeatureInfo, OutlineExample, ScenarioInfo } from "../core/gherkin/model";
+import { featureClassName, sanitizeIdentifier } from "../core/runner/filterBuilder";
 import { RunHistoryEntry, scenarioHistoryKey } from "../core/results/runHistory";
-import { RunTarget } from "../core/runner/filterBuilder";
+import { RunTarget } from "../core/runner/runTarget";
 import { outlineRowKey } from "../core/runner/runScope";
 import type { RunCallbacks, RunRequest as DotnetRunRequest, RunResult } from "../core/runner/dotnetTest";
 import { mapHistoryEntry, mapLastRun } from "../api/pilotRunApiMapper";
@@ -251,6 +253,24 @@ function scenarioTarget(projectDir: string): RunTarget {
   return { kind: "scenario", feature: feature(projectDir), scenario: placeOrder() };
 }
 
+const PROJECT_KEY = "orders/Orders.csproj";
+
+function domainsForScenario(target: RunTarget): DomainGroup[] {
+  if (target.kind !== "scenario") {
+    return [];
+  }
+  return [{ name: "Orders", features: [{ ...target.feature, scenarios: [target.scenario] }] }];
+}
+
+function rerunLabel(runService: RunService, target?: RunTarget, projectKey?: string): string {
+  const decision = runService.decideSessionRerun(
+    target ? domainsForScenario(target) : [],
+    projectKey,
+    DEFAULT_SETTINGS.filterMapping,
+  );
+  return decision.kind === "unavailable" ? decision.reason : decision.kind;
+}
+
 function executionRequest(
   projectDir: string,
   targets: RunTarget[],
@@ -279,15 +299,16 @@ function trxDocument(resultsXml: string): string {
 
 function unitResult(input: {
   testName: string;
-  outcome: "Passed" | "Failed";
+  outcome: "Passed" | "Failed" | "Skipped";
   duration?: string;
   message?: string;
 }): string {
   const duration = input.duration ? ` duration="${input.duration}"` : "";
+  const testName = input.testName.replace(/&/g, "&amp;").replace(/"/g, "&quot;");
   const body = input.message
     ? `<Output><ErrorInfo><Message>${input.message}</Message></ErrorInfo></Output>`
     : "";
-  return `<UnitTestResult testName="${input.testName}" outcome="${input.outcome}"${duration}>${body}</UnitTestResult>`;
+  return `<UnitTestResult testName="${testName}" outcome="${input.outcome}"${duration}>${body}</UnitTestResult>`;
 }
 
 function passedPlaceOrderTrx(): string {
@@ -407,7 +428,7 @@ describe("RunService.runExecution characterization", { concurrency: false }, () 
     assert.strictEqual(completed.length, 1);
     assert.strictEqual(runService.getLastRunSnapshot()?.status, "completed");
     assert.strictEqual(runService.getLastRunSnapshot()?.summary.passed, 1);
-    assert.strictEqual(runService.getLastFailedFilter(), undefined);
+    assert.strictEqual(rerunLabel(runService), "no-failure");
     assert.strictEqual(runService.getLastFailedRunSnapshot(), undefined);
   });
 
@@ -429,7 +450,9 @@ describe("RunService.runExecution characterization", { concurrency: false }, () 
     };
 
     const runService = service();
-    const result = await runService.runExecution(executionRequest(projectDir, [target]));
+    const result = await runService.runExecution(
+      executionRequest(projectDir, [target], { projectKey: PROJECT_KEY }),
+    );
     const entry = result.historyEntry;
     assert.ok(entry);
     assert.strictEqual(result.exitCode, 1);
@@ -453,8 +476,11 @@ describe("RunService.runExecution characterization", { concurrency: false }, () 
     assert.strictEqual(failed.summary.failed, 1);
     assert.strictEqual(failed.failedScenarios[0]?.errorMessage, errorMessage);
     assert.strictEqual(failed.filter, "FullyQualifiedName~OrdersFeature.PlaceOrder");
-    assert.strictEqual(runService.getLastFailedFilter(), "FullyQualifiedName~OrdersFeature.PlaceOrder");
-    assert.strictEqual(runService.getLastFailedTargets().length, 1);
+    assert.strictEqual(rerunLabel(runService, target, PROJECT_KEY), "resolved-intent");
+    assert.strictEqual(
+      runService.decideSessionRerun([], PROJECT_KEY, DEFAULT_SETTINGS.filterMapping).kind,
+      "unavailable",
+    );
     assert.strictEqual(runService.getLastRunSnapshot()?.failedScenarios[0]?.errorMessage, errorMessage);
     assert.strictEqual(runService.getLastRunSnapshot()?.status, "completed");
     const artifact = readLastFailureArtifact(projectDir);
@@ -481,7 +507,9 @@ describe("RunService.runExecution characterization", { concurrency: false }, () 
     };
     const runService = service();
 
-    const result = await runService.runExecution(executionRequest(projectDir, [target]));
+    const result = await runService.runExecution(
+      executionRequest(projectDir, [target], { projectKey: PROJECT_KEY }),
+    );
     const scenario = result.historyEntry?.scenarios[0];
     assert.ok(scenario);
     assert.strictEqual(result.historyEntry?.scenarios.length, 1);
@@ -495,8 +523,7 @@ describe("RunService.runExecution characterization", { concurrency: false }, () 
       scenarioHistoryKey(scenario.featurePath, scenario.scenarioLine, scenario.scenarioName),
       "::0::HelperTests.TotallyDifferent",
     );
-    assert.deepStrictEqual(runService.getLastFailedTargets(), []);
-    assert.strictEqual(runService.getLastFailedFilter(), "FullyQualifiedName~TotallyDifferent");
+    assert.strictEqual(rerunLabel(runService, target, PROJECT_KEY), "no-stored-filter");
     assert.strictEqual(result.historyEntry?.filter, "FullyQualifiedName~OrdersFeature.PlaceOrder");
   });
 
@@ -524,7 +551,9 @@ describe("RunService.runExecution characterization", { concurrency: false }, () 
     };
     const runService = service();
 
-    const result = await runService.runExecution(executionRequest(projectDir, [target]));
+    const result = await runService.runExecution(
+      executionRequest(projectDir, [target], { projectKey: PROJECT_KEY }),
+    );
 
     assert.strictEqual(result.summary?.results.length, 2);
     assert.strictEqual(result.historyEntry?.scenarios.length, 1);
@@ -532,11 +561,10 @@ describe("RunService.runExecution characterization", { concurrency: false }, () 
     assert.strictEqual(result.historyEntry?.scenarios[0]?.outcome, "passed");
     assert.strictEqual(result.historyEntry?.passed, 1);
     assert.strictEqual(result.historyEntry?.failed, 1);
-    assert.deepStrictEqual(runService.getLastFailedTargets(), []);
-    assert.strictEqual(runService.getLastFailedFilter(), "FullyQualifiedName~TotallyDifferent");
+    assert.strictEqual(rerunLabel(runService, target, PROJECT_KEY), "no-stored-filter");
   });
 
-  it("leaves previously matched failed targets in place when a later failure does not match", async () => {
+  it("drops the previous rerun target when a later failure does not match", async () => {
     const projectDir = createProject();
     const target = scenarioTarget(projectDir);
     const runService = service();
@@ -552,8 +580,8 @@ describe("RunService.runExecution characterization", { concurrency: false }, () 
         }),
       ),
     };
-    await runService.runExecution(executionRequest(projectDir, [target]));
-    assert.strictEqual(runService.getLastFailedTargets().length, 1);
+    await runService.runExecution(executionRequest(projectDir, [target], { projectKey: PROJECT_KEY }));
+    assert.strictEqual(rerunLabel(runService, target, PROJECT_KEY), "resolved-intent");
 
     script = {
       mode: "complete",
@@ -566,15 +594,9 @@ describe("RunService.runExecution characterization", { concurrency: false }, () 
         }),
       ),
     };
-    await runService.runExecution(executionRequest(projectDir, [target]));
+    await runService.runExecution(executionRequest(projectDir, [target], { projectKey: PROJECT_KEY }));
 
-    const targets = runService.getLastFailedTargets();
-    assert.strictEqual(targets.length, 1);
-    assert.strictEqual(targets[0]?.kind, "scenario");
-    if (targets[0]?.kind === "scenario") {
-      assert.strictEqual(targets[0].scenario.name, "Place order");
-    }
-    assert.strictEqual(runService.getLastFailedFilter(), "FullyQualifiedName~TotallyDifferent");
+    assert.strictEqual(rerunLabel(runService, target, PROJECT_KEY), "no-stored-filter");
   });
 
   it("records an outline row on the scenario identity and the row filter", async () => {
@@ -666,7 +688,7 @@ describe("RunService.runExecution characterization", { concurrency: false }, () 
     );
   });
 
-  it("clears the failure snapshot and artifact after a later pass and keeps prior failed targets", async () => {
+  it("clears the failure snapshot and the rerun slot after a later pass", async () => {
     const projectDir = createProject();
     const target = scenarioTarget(projectDir);
     const runService = service();
@@ -681,9 +703,9 @@ describe("RunService.runExecution characterization", { concurrency: false }, () 
         }),
       ),
     };
-    await runService.runExecution(executionRequest(projectDir, [target]));
+    await runService.runExecution(executionRequest(projectDir, [target], { projectKey: PROJECT_KEY }));
     assert.ok(readLastFailureArtifact(projectDir));
-    assert.strictEqual(runService.getLastFailedTargets().length, 1);
+    assert.strictEqual(rerunLabel(runService, target, PROJECT_KEY), "resolved-intent");
 
     script = { mode: "complete", exitCode: 0, trxXml: passedPlaceOrderTrx() };
     const result = await runService.runExecution(executionRequest(projectDir, [target]));
@@ -691,11 +713,9 @@ describe("RunService.runExecution characterization", { concurrency: false }, () 
     assert.strictEqual(result.historyEntry?.scenarios[0]?.outcome, "passed");
     assert.strictEqual(runService.getHistory().length, 2);
     assert.strictEqual(runService.getLastFailedRunSnapshot(), undefined);
-    assert.strictEqual(runService.getLastFailedFilter(), undefined);
+    assert.strictEqual(rerunLabel(runService, target, PROJECT_KEY), "no-failure");
     assert.strictEqual(readLastFailureArtifact(projectDir), undefined);
     assert.strictEqual(fs.existsSync(resolveLastFailureLogPath(projectDir)), false);
-    assert.strictEqual(runService.getLastFailedTargets().length, 1);
-    assert.strictEqual(runService.getLastFailedTargets()[0]?.kind, "scenario");
     assert.strictEqual(runService.getLastRunSnapshot()?.status, "completed");
     assert.strictEqual(runService.getLastRunSnapshot()?.summary.failed, 0);
   });
@@ -715,7 +735,7 @@ describe("RunService.runExecution characterization", { concurrency: false }, () 
         }),
       ),
     };
-    await runService.runExecution(executionRequest(projectDir, [target]));
+    await runService.runExecution(executionRequest(projectDir, [target], { projectKey: PROJECT_KEY }));
     const failedBefore = runService.getLastFailedRunSnapshot();
     const sessionBefore = runService.getLastRunSnapshot();
     assert.ok(failedBefore);
@@ -753,7 +773,7 @@ describe("RunService.runExecution characterization", { concurrency: false }, () 
     assert.strictEqual(completed, 1);
     assert.strictEqual(runService.getLastFailedRunSnapshot(), failedBefore);
     assert.deepStrictEqual(runService.getLastRunSnapshot(), sessionBefore);
-    assert.strictEqual(runService.getLastFailedFilter(), "FullyQualifiedName~OrdersFeature.PlaceOrder");
+    assert.strictEqual(rerunLabel(runService, target, PROJECT_KEY), "resolved-intent");
     assert.ok(result.outputBuffer.includes("[bdd-pilot]"));
     assert.ok(!result.outputBuffer.includes("Run canceled"));
   });
@@ -783,7 +803,7 @@ describe("RunService.runExecution characterization", { concurrency: false }, () 
     assert.strictEqual(entry.filter, "FullyQualifiedName~OrdersFeature.PlaceOrder");
     assert.ok(entry.durationMs !== undefined && entry.durationMs >= 0);
     assert.strictEqual(runService.getLastFailedRunSnapshot(), undefined);
-    assert.strictEqual(runService.getLastFailedFilter(), undefined);
+    assert.strictEqual(rerunLabel(runService, target), "no-failure");
     assert.strictEqual(runService.getLastRunSnapshot()?.status, "canceled");
     assert.strictEqual(runService.getLastRunSnapshot()?.summary.passed, 1);
     assert.strictEqual(runService.getLastRunSnapshot()?.summary.total, 1);
@@ -821,14 +841,150 @@ describe("RunService.runExecution characterization", { concurrency: false }, () 
     assert.strictEqual(entry.scenarios[0]?.durationMs, 500);
     assert.strictEqual(entry.scenarios[0]?.errorMessage, "canceled after failure");
     assert.strictEqual(runService.getLastFailedRunSnapshot(), undefined);
-    assert.deepStrictEqual(runService.getLastFailedTargets(), []);
-    assert.strictEqual(runService.getLastFailedFilter(), undefined);
+    assert.strictEqual(rerunLabel(runService, target), "canceled");
     assert.strictEqual(runService.getLastRunSnapshot()?.status, "canceled");
     assert.strictEqual(runService.getLastRunSnapshot()?.summary.failed, 1);
     assert.strictEqual(
       runService.getLastRunSnapshot()?.failedScenarios[0]?.errorMessage,
       "canceled after failure",
     );
+  });
+
+  it("does not keep a partial failure set for rerun", async () => {
+    const projectDir = createProject();
+    const target = scenarioTarget(projectDir);
+    const runService = service();
+    script = {
+      mode: "complete",
+      exitCode: 1,
+      trxXml: trxDocument(
+        [
+          unitResult({ testName: "OrdersFeature.PlaceOrder", outcome: "Failed", message: "known" }),
+          unitResult({ testName: "HelperTests.TotallyDifferent", outcome: "Failed", message: "unknown" }),
+        ].join(""),
+      ),
+    };
+    await runService.runExecution(executionRequest(projectDir, [target], { projectKey: PROJECT_KEY }));
+    assert.strictEqual(rerunLabel(runService, target, PROJECT_KEY), "partial-attribution");
+  });
+
+  it("repeats an opaque filter only when every recorded result failed", async () => {
+    const projectDir = createProject();
+    const runService = service();
+    script = {
+      mode: "complete",
+      exitCode: 1,
+      trxXml: trxDocument(
+        unitResult({ testName: "HelperTests.TotallyDifferent", outcome: "Failed", message: "opaque" }),
+      ),
+    };
+    await runService.runExecution(
+      executionRequest(projectDir, [{ kind: "all" }], {
+        rawFilter: "Category=smoke",
+        projectKey: PROJECT_KEY,
+      }),
+    );
+    const decision = runService.decideSessionRerun([], PROJECT_KEY, DEFAULT_SETTINGS.filterMapping);
+    assert.strictEqual(decision.kind, "opaque-filter");
+    if (decision.kind === "opaque-filter") {
+      assert.strictEqual(decision.filter, "Category=smoke");
+    }
+  });
+
+  it("does not repeat an opaque filter when a result was skipped", async () => {
+    const projectDir = createProject();
+    const runService = service();
+    script = {
+      mode: "complete",
+      exitCode: 1,
+      trxXml: trxDocument(
+        [
+          unitResult({ testName: "HelperTests.One", outcome: "Failed", message: "no" }),
+          unitResult({ testName: "HelperTests.Two", outcome: "Skipped" }),
+        ].join(""),
+      ),
+    };
+    await runService.runExecution(
+      executionRequest(projectDir, [{ kind: "all" }], {
+        rawFilter: "Category=smoke",
+        projectKey: PROJECT_KEY,
+      }),
+    );
+    assert.strictEqual(rerunLabel(runService, undefined, PROJECT_KEY), "incomplete-results");
+  });
+
+  it("does not install an opaque filter when the run is canceled", async () => {
+    const projectDir = createProject();
+    const runService = service();
+    script = {
+      mode: "abort-during-with-trx",
+      trxXml: trxDocument(
+        unitResult({ testName: "HelperTests.TotallyDifferent", outcome: "Failed", message: "stop" }),
+      ),
+    };
+    await runService.runExecution(
+      executionRequest(projectDir, [{ kind: "all" }], {
+        rawFilter: "Category=smoke",
+        projectKey: PROJECT_KEY,
+      }),
+    );
+    assert.strictEqual(rerunLabel(runService, undefined, PROJECT_KEY), "canceled");
+  });
+
+  it("does not let a late abandoned finish replace a later invocation", async () => {
+    const projectDir = createProject();
+    const target = scenarioTarget(projectDir);
+    const runService = service();
+    let release = (): void => undefined;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    script = {
+      mode: "complete",
+      exitCode: 1,
+      gate,
+      trxXml: trxDocument(
+        unitResult({ testName: "OrdersFeature.PlaceOrder", outcome: "Failed", message: "late" }),
+      ),
+    };
+    const first = runService.runExecution(
+      executionRequest(projectDir, [target], { projectKey: PROJECT_KEY }),
+    );
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    script = { mode: "complete", exitCode: 0, trxXml: passedPlaceOrderTrx() };
+    await runService.runExecution(executionRequest(projectDir, [target], { projectKey: PROJECT_KEY }));
+    assert.strictEqual(rerunLabel(runService, target, PROJECT_KEY), "no-failure");
+    release();
+    const late = await first;
+    assert.strictEqual(late.historyEntry?.failed, 1);
+    assert.strictEqual(runService.getHistory().length, 2);
+    assert.strictEqual(rerunLabel(runService, target, PROJECT_KEY), "no-failure");
+  });
+
+  it("replaces the rerun slot when a later invocation uses another project", async () => {
+    const projectDir = createProject();
+    const target = scenarioTarget(projectDir);
+    const runService = service();
+    const other = "other/Other.csproj";
+    script = {
+      mode: "complete",
+      exitCode: 1,
+      trxXml: trxDocument(
+        unitResult({ testName: "OrdersFeature.PlaceOrder", outcome: "Failed", message: "first" }),
+      ),
+    };
+    await runService.runExecution(executionRequest(projectDir, [target], { projectKey: PROJECT_KEY }));
+    assert.strictEqual(rerunLabel(runService, target, PROJECT_KEY), "resolved-intent");
+    script = {
+      mode: "complete",
+      exitCode: 1,
+      trxXml: trxDocument(
+        unitResult({ testName: "OrdersFeature.PlaceOrder", outcome: "Failed", message: "second" }),
+      ),
+    };
+    await runService.runExecution(executionRequest(projectDir, [target], { projectKey: other }));
+    assert.strictEqual(rerunLabel(runService, target, PROJECT_KEY), "project-mismatch");
+    assert.strictEqual(rerunLabel(runService, target, other), "resolved-intent");
   });
 
   it("redacts a TRX error before history, snapshots, and the public history DTO", async () => {
@@ -1179,6 +1335,138 @@ describe("RunService.runExecution characterization", { concurrency: false }, () 
       read?.intervals?.map((item) => item.kind),
       ["list-tests", "list-tests", "result-read"],
     );
+  });
+
+  it("reruns the failed Welcome user rows from a Run All of minimal-bdd", async () => {
+    const projectDir = createProject();
+    const sampleDir = path.join(process.cwd(), "samples", "minimal-bdd");
+    const domains = discoverDomains(sampleDir);
+    const greetings = domains.flatMap((group) => group.features).find((item) => item.name === "Greetings");
+    assert.ok(greetings);
+    const welcome = greetings.scenarios.find((scenario) => scenario.name === "Welcome user");
+    assert.ok(welcome);
+    const rowName = (value: string) =>
+      `${featureClassName(greetings.name)}.${sanitizeIdentifier(welcome.name)}(name: "${value}", exampleTags: [])`;
+    const commerce = domains.flatMap((group) => group.features).find((item) => item.name === "E-Commerce");
+    assert.ok(commerce);
+    const store = commerce.scenarios.find((scenario) => scenario.name === "Store is available");
+    assert.ok(store);
+    const passedName = `${featureClassName(commerce.name)}.${sanitizeIdentifier(store.name)}`;
+    script = {
+      mode: "complete",
+      exitCode: 1,
+      trxXml: trxDocument(
+        [
+          unitResult({ testName: rowName("Alice"), outcome: "Failed", message: "alice" }),
+          unitResult({ testName: rowName("Bob"), outcome: "Failed", message: "bob" }),
+          unitResult({ testName: passedName, outcome: "Passed" }),
+          unitResult({ testName: "SmokeFeature.SystemIsReady", outcome: "Passed" }),
+          unitResult({ testName: "SmokeFeature.AddTwoNumbers", outcome: "Passed" }),
+          unitResult({ testName: "SmokeFeature.AddTwoNumbers", outcome: "Passed" }),
+        ].join(""),
+      ),
+    };
+    const runService = service();
+    await runService.runExecution(
+      executionRequest(projectDir, [{ kind: "all" }], {
+        projectKey: PROJECT_KEY,
+        domains,
+        totalExpected: 6,
+      }),
+    );
+    const decision = runService.decideSessionRerun(domains, PROJECT_KEY, DEFAULT_SETTINGS.filterMapping);
+    assert.strictEqual(decision.kind, "resolved-intent");
+    if (decision.kind !== "resolved-intent") {
+      return;
+    }
+    assert.deepStrictEqual(
+      decision.targets.map((target) => (target.kind === "outlineRow" ? target.example.values[0] : target.kind)),
+      ["Alice", "Bob"],
+    );
+
+    script = {
+      mode: "complete",
+      exitCode: 0,
+      trxXml: trxDocument(
+        [
+          unitResult({ testName: rowName("Alice"), outcome: "Passed" }),
+          unitResult({ testName: rowName("Bob"), outcome: "Passed" }),
+        ].join(""),
+      ),
+    };
+    await runService.runExecution(
+      executionRequest(projectDir, decision.targets, {
+        projectKey: PROJECT_KEY,
+        domains,
+        totalExpected: 2,
+      }),
+    );
+    assert.ok(lastDotnetFilter?.includes("DisplayName~"));
+    assert.ok(lastDotnetFilter?.includes("Alice"));
+    assert.ok(lastDotnetFilter?.includes("Bob"));
+    assert.notStrictEqual(lastDotnetFilter, undefined);
+    const cleared = runService.decideSessionRerun(domains, PROJECT_KEY, DEFAULT_SETTINGS.filterMapping);
+    assert.deepStrictEqual(cleared, { kind: "unavailable", reason: "no-failure" });
+  });
+
+  it("reruns failed outline rows from the observed Smoke feature TRX", async () => {
+    const projectDir = createProject();
+    const domains = discoverDomains(path.join(process.cwd(), "samples", "minimal-bdd"));
+    const smoke = domains.flatMap((group) => group.features).find((item) => item.name === "Smoke");
+    assert.ok(smoke);
+    const first =
+      'Add two numbers(first: "1", second: "2", result: "3", __pickleIndex: "1", exampleTags: [])';
+    const second =
+      'Add two numbers(first: "5", second: "7", result: "12", __pickleIndex: "2", exampleTags: [])';
+    script = {
+      mode: "complete",
+      exitCode: 1,
+      trxXml: trxDocument(
+        [
+          unitResult({ testName: first, outcome: "Failed", message: "first" }),
+          unitResult({ testName: second, outcome: "Failed", message: "second" }),
+          unitResult({ testName: "System is ready", outcome: "Passed" }),
+        ].join(""),
+      ),
+    };
+    const runService = service();
+    await runService.runExecution(
+      executionRequest(projectDir, [{ kind: "feature", feature: smoke }], {
+        projectKey: PROJECT_KEY,
+        domains,
+        totalExpected: 3,
+      }),
+    );
+    const decision = runService.decideSessionRerun(domains, PROJECT_KEY, DEFAULT_SETTINGS.filterMapping);
+    assert.strictEqual(decision.kind, "resolved-intent");
+    if (decision.kind !== "resolved-intent") {
+      return;
+    }
+    assert.deepStrictEqual(
+      decision.targets.map((target) => (target.kind === "outlineRow" ? target.example.values.join("/") : target.kind)),
+      ["1/2/3", "5/7/12"],
+    );
+    script = {
+      mode: "complete",
+      exitCode: 0,
+      trxXml: trxDocument(
+        [
+          unitResult({ testName: first, outcome: "Passed" }),
+          unitResult({ testName: second, outcome: "Passed" }),
+        ].join(""),
+      ),
+    };
+    await runService.runExecution(
+      executionRequest(projectDir, decision.targets, {
+        projectKey: PROJECT_KEY,
+        domains,
+        totalExpected: 2,
+      }),
+    );
+    assert.ok(lastDotnetFilter?.includes("DisplayName~"));
+    assert.ok(lastDotnetFilter?.includes("%2212%22"));
+    const after = runService.decideSessionRerun(domains, PROJECT_KEY, DEFAULT_SETTINGS.filterMapping);
+    assert.deepStrictEqual(after, { kind: "unavailable", reason: "no-failure" });
   });
 });
 

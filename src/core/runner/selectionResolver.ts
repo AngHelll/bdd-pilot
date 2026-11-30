@@ -1,6 +1,7 @@
 import * as path from "path";
 import { DomainGroup, FeatureInfo, ScenarioInfo } from "../gherkin/model";
-import { buildFilter, featureClassName, RunTarget } from "./filterBuilder";
+import { buildFilter, featureClassName } from "./filterBuilder";
+import { RunTarget } from "./runTarget";
 import { DEFAULT_FILTER_MAPPING, FilterMappingConfig } from "./filterMapping";
 import { toReqnrollIdentifier, toReqnrollIdentifierPart } from "./reqnrollIdentifier";
 import { ProjectSelectionFacts } from "./selectionFacts";

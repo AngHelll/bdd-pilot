@@ -1,6 +1,6 @@
 import { DomainGroup, FeatureInfo, OutlineExample, ScenarioInfo } from "../gherkin/model";
 import { collectOutcomeKeysForTargets, outlineRowKey, scenarioKey } from "../runner/runScope";
-import { RunTarget } from "../runner/filterBuilder";
+import { RunTarget } from "../runner/runTarget";
 import { MATCHING_DEBUG_CANDIDATE_CAP } from "./mappingReportFormat";
 import { setMatchingDebugSource } from "./matchingDebugSession";
 import { parseTheoryDisplayName, pickleIndexFromTestName, theoryCandidateFromTestName } from "../runner/theoryDisplayName";

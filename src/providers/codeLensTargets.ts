@@ -1,6 +1,6 @@
 import { FeatureInfo } from "../core/gherkin/model";
 import { parseFeature } from "../core/gherkin/parser";
-import { RunTarget } from "../core/runner/filterBuilder";
+import { RunTarget } from "../core/runner/runTarget";
 
 export interface CodeLensTargetEntry {
   line: number;

@@ -4,7 +4,7 @@ import { DEFAULT_FILTER_MAPPING, FilterMappingConfig } from "../runner/filterMap
 import { featureClassName } from "../runner/filterBuilder";
 import { outlineRowKey, scenarioKey } from "../runner/runScope";
 import {
-  findOutlineExampleMatchInFeature,
+  matchesOutlineExampleRow,
   matchesScenarioInFeature,
 } from "./scenarioMatch";
 
@@ -110,10 +110,11 @@ export function leavesMatchedByName(
     for (const feature of domain.features) {
       for (const scenario of feature.scenarios) {
         if (scenario.examples && scenario.examples.length > 0) {
+          if (!matchesScenarioInFeature(testName, feature, scenario, mapping)) {
+            continue;
+          }
           for (const example of scenario.examples) {
-            if (
-              !findOutlineExampleMatchInFeature(testName, feature, scenario, [example], mapping)
-            ) {
+            if (!matchesOutlineExampleRow(testName, example)) {
               continue;
             }
             leaves.push({
