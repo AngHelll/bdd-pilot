@@ -1,7 +1,7 @@
 # BDD Pilot — Roadmap
 
 > Living document: what shipped, what is in progress, and what comes next.  
-> **Current release: v1.85.0** · **Marketplace: v1.85.0** · **Open VSX: v1.85.0** · **Next: Execution Timeline 003** · **1036 unit tests**  
+> **Current release: v1.86.0** · **Marketplace: v1.86.0** · **Open VSX: v1.86.0** · **Next: Theory Knowledge 004** · **1052 unit tests**  
 > **Host (2026-11-14):** VS Code ≥1.145.3 · Node 26.13.1 / 22.23.5 · .NET runtime 8.0.34 + SDK 8.0.428 (plan → .NET 10 LTS)
 
 ---
@@ -22,13 +22,17 @@ Samples ya en `net10.0` donde aplica; runners y máquinas de dogfood deben lleva
 
 | Status | Item |
 |--------|------|
-| ✅ Shipped (GitHub + Marketplace + Open VSX) | v0.1.0 → **v1.85.0** |
+| ✅ Shipped (GitHub + Marketplace + Open VSX) | v0.1.0 → **v1.86.0** |
 | 🔐 Ops | Host OK · **CI Node 22.23.5** aplicado · .NET samples 10.0.x — ver sección Host |
-| 🎯 Next | Execution Timeline 003 — not started |
+| 🎯 Next | Theory Knowledge 004 — not started |
 | 🎯 Ecosystem | Jarvis cross-ext ✅ |
 | 🏁 Goal | **v1.x** — ecosystem APIs (Run ✅ · gate ✅ · Jarvis Capa B ✅) · dotnet flags ✅ · MCP post-v1.0 |
 
 **Companion extension:** [BDD Guardian](https://github.com/AngHelll/bdd-guardian) (navigation & bindings). Pilot = execution.
+
+Architecture Convergence 003, the reconciliation engine, shipped in v1.86.0 and is closed. It is not Execution Timeline 003. That name is Observed Timing, shipped in v1.81.0. The next Architecture Convergence block is Theory Knowledge 004. It is not started.
+
+Limits that stay open: legacy attribution code remains for tests and diagnostics; a run without TestDefinitions keeps its counts and does not gain a demonstrated identity; Cucumber coordinates stay located and are not promoted; Test Explorer closes an uncertain item with its terminal skip state, and that close is not a verified skip; tree notes are still grade and reason codes; reload paints the saved verdict without a committed evidence note; assembly freshness is not verified; runner and sample coverage is still limited; there is no full Extension Host UI automation; exposing the verdict to agents needs a later contract.
 
 ---
 
@@ -1411,4 +1415,4 @@ src/
 
 ---
 
-*Last updated: v1.85.0 unified execution record published to Marketplace and Open VSX. Architecture Convergence 002 is closed. Residual limits stay open.*
+*Last updated: v1.86.0 reconciliation engine published to Marketplace and Open VSX. Architecture Convergence 003 is closed. Execution Timeline 003 is Observed Timing, shipped in v1.81.0. Next Architecture Convergence block is Theory Knowledge 004, not started. Residual limits stay open.*
