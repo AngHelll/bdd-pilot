@@ -1411,4 +1411,4 @@ src/
 
 ---
 
-*Last updated: v1.82.0 purpose-driven discovery published to Marketplace and Open VSX.*
+*Last updated: v1.83.0 selection resolution published to Marketplace and Open VSX.*
