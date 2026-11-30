@@ -6,6 +6,7 @@ import { describe, it } from "node:test";
 import { buildAiFailureContext } from "../core/diagnostics/aiFailureContext";
 import {
   buildFailureSnapshotFromArtifacts,
+  buildFailureSnapshotFromHistoryEntry,
   buildRehydratedFailureSnapshot,
   hasFailureContext,
   NoFailureContextError,
@@ -201,6 +202,153 @@ describe("failureSnapshotFromArtifacts", () => {
       assert.strictEqual(snapshot.filter, undefined);
     } finally {
       fs.unlinkSync(trxPath);
+    }
+  });
+
+  it("does not read the side log when rehydrating without an explicit log path", () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "bdd-pilot-log-"));
+    const trxPath = path.join(dir, "failed.trx");
+    fs.mkdirSync(path.join(dir, "TestResults"), { recursive: true });
+    fs.writeFileSync(trxPath, FAILED_TRX, "utf8");
+    fs.writeFileSync(
+      path.join(dir, "TestResults", "bdd-pilot-last-run.log"),
+      "LOG_ONLY_TOKEN Failed: 9, Passed: 0, Skipped: 0, Total: 9\n",
+      "utf8",
+    );
+    try {
+      const snapshot = buildRehydratedFailureSnapshot({
+        projectDir: dir,
+        trxAbsolutePath: trxPath,
+        trxMtimeMs: 42,
+      });
+      assert.ok(!snapshot.outputForAnalysis.includes("LOG_ONLY_TOKEN"));
+      assert.notStrictEqual(snapshot.summary.failed, 9);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("reloads diagnostics from the history entry and ignores a contradictory log", () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "bdd-pilot-reload-"));
+    const trxPath = path.join(dir, "failed.trx");
+    fs.mkdirSync(path.join(dir, "TestResults"), { recursive: true });
+    fs.writeFileSync(trxPath, FAILED_TRX, "utf8");
+    fs.writeFileSync(
+      path.join(dir, "TestResults", "bdd-pilot-last-run.log"),
+      "CONTRADICTORY_LOG Failed: 40, Passed: 0, Skipped: 0, Total: 40\npassword=from-log",
+      "utf8",
+    );
+    try {
+      const snapshot = buildFailureSnapshotFromHistoryEntry({
+        projectDir: dir,
+        trxAbsolutePath: trxPath,
+        entry: {
+          id: "e0123456789abcdef",
+          timestamp: 1_700_000_000_000,
+          stage: "test",
+          mode: "parallel",
+          passed: 1,
+          failed: 1,
+          skipped: 0,
+          total: 2,
+          scenarios: [
+            {
+              featurePath: path.join(dir, "Features", "Smoke.feature"),
+              scenarioLine: 4,
+              scenarioName: "System is ready",
+              outcome: "failed",
+            },
+          ],
+          status: "completed",
+          publication: "accepted",
+          source: "trx",
+          acceptanceReason: "trx-usable",
+          authority: "trx",
+          diagnostics: [
+            { code: "PENDING_STEPS", severity: "warning", title: "Pending steps", detail: "from the record" },
+          ],
+        },
+      });
+      assert.ok(snapshot);
+      assert.strictEqual(snapshot?.summary.failed, 1);
+      assert.strictEqual(snapshot?.summary.total, 2);
+      assert.strictEqual(snapshot?.outputForAnalysis, "");
+      assert.strictEqual(snapshot?.persistedDiagnostics?.[0]?.detail, "from the record");
+      const markdown = buildAiFailureContext(snapshot!, {
+        outputNotRetainedNote: "The original output from this run was not retained.",
+        analyzeOptions: { locale: "en" },
+      });
+      assert.match(markdown, /PENDING_STEPS/);
+      assert.match(markdown, /was not retained/);
+      assert.ok(!markdown.includes("CONTRADICTORY_LOG"));
+      assert.ok(!markdown.includes("password=from-log"));
+      assert.ok(!markdown.includes("Failed: 40"));
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("does not treat a unique textual TRX match as scenario or row identity", () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "bdd-pilot-identity-"));
+    const trxPath = path.join(dir, "rows.trx");
+    fs.writeFileSync(
+      trxPath,
+      `<?xml version="1.0" encoding="UTF-8"?>
+<TestRun xmlns="http://microsoft.com/schemas/VisualStudio/TeamTest/2010">
+  <Results>
+    <UnitTestResult testName="Payment declined" outcome="Failed">
+      <Output><ErrorInfo><Message>wrong row message</Message></ErrorInfo></Output>
+    </UnitTestResult>
+    <UnitTestResult testName="SmokeFeature.SystemIsReady" outcome="Failed">
+      <Output><ErrorInfo><Message>CLIENT_SECRET=exact-name</Message></ErrorInfo></Output>
+    </UnitTestResult>
+  </Results>
+</TestRun>`,
+      "utf8",
+    );
+    try {
+      const snapshot = buildFailureSnapshotFromHistoryEntry({
+        projectDir: dir,
+        trxAbsolutePath: trxPath,
+        entry: {
+          id: "e0123456789abcdef",
+          timestamp: 1_700_000_000_000,
+          stage: "test",
+          mode: "parallel",
+          passed: 0,
+          failed: 3,
+          skipped: 0,
+          total: 3,
+          scenarios: [
+            {
+              featurePath: path.join(dir, "Features", "Pay.feature"),
+              scenarioLine: 8,
+              scenarioName: "Pay",
+              outcome: "failed",
+            },
+            {
+              featurePath: path.join(dir, "Features", "Orders.feature"),
+              scenarioLine: 12,
+              scenarioName: "Add item",
+              outcome: "failed",
+              rowIndex: 1,
+            },
+            {
+              featurePath: "",
+              scenarioLine: 0,
+              scenarioName: "SmokeFeature.SystemIsReady",
+              outcome: "failed",
+            },
+          ],
+        },
+      });
+      assert.strictEqual(snapshot?.failedScenarios[0]?.errorMessage, undefined);
+      assert.strictEqual(snapshot?.failedScenarios[1]?.errorMessage, undefined);
+      assert.match(snapshot?.failedScenarios[2]?.errorMessage ?? "", /REDACTED/);
+      assert.ok(!JSON.stringify(snapshot).includes("wrong row message"));
+      assert.ok(!JSON.stringify(snapshot).includes("exact-name"));
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
     }
   });
 });

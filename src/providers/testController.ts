@@ -135,6 +135,8 @@ export interface PendingTestExplorerDebug {
   domains: DomainGroup[];
   /** Lock/process controller claimed for this debug run. */
   lock: AbortController;
+  /** Acceptance clock captured before the debug process. */
+  startedAt?: number;
 }
 
 export function createManagedController(deps: ControllerDeps): ManagedController {
@@ -498,6 +500,7 @@ export function createManagedController(deps: ControllerDeps): ManagedController
 
       const timing = createInvocationTiming();
       ensureListTestsRecorded(timing);
+      let invocationStartedAt: number | undefined;
       const identity = identityForExecutedTarget(project.testTarget);
       const result = await deps.runService.runExecution({
         targets,
@@ -518,6 +521,9 @@ export function createManagedController(deps: ControllerDeps): ManagedController
         bindingGate: deps.getBindingGate(),
         domains: runDomains,
         analyzeOptions: deps.getAnalyzeOptions(),
+        onRunStarted: (startedAt) => {
+          invocationStartedAt = startedAt;
+        },
         onProgress: (state: LiveProgressState, event?: TestCompletionEvent) => {
           lastProgressState = state;
           if (!event || isStaleRun("progress")) {
@@ -534,6 +540,7 @@ export function createManagedController(deps: ControllerDeps): ManagedController
             deps.getLocale(),
             readTreeDisplaySettings(),
             runDomains,
+            invocationStartedAt,
           );
           notePresentation("live.progress");
         },
@@ -564,6 +571,7 @@ export function createManagedController(deps: ControllerDeps): ManagedController
           canceled: true,
           exitCode: result.exitCode,
           domains: runDomains,
+          startedAt: result.startedAt,
         });
         if (result.summary) {
           deps.onResultsApplied?.(result.summary, { targets, canceled: true });
@@ -597,6 +605,7 @@ export function createManagedController(deps: ControllerDeps): ManagedController
           projectDir: project.projectDir,
           domains: runDomains,
           lock,
+          startedAt: result.startedAt,
         };
         debugRunHeld = true;
         return;
@@ -622,6 +631,7 @@ export function createManagedController(deps: ControllerDeps): ManagedController
         canceled: false,
         exitCode: result.exitCode,
         domains: runDomains,
+        startedAt: result.startedAt,
       });
       if (result.summary) {
         deps.onResultsApplied?.(result.summary, { targets, canceled: false });
@@ -686,6 +696,7 @@ export function createManagedController(deps: ControllerDeps): ManagedController
         canceled: false,
         exitCode: 0,
         domains: pending.domains,
+        startedAt: pending.startedAt,
       });
     } else {
       const msg = buildInfraTestMessage(outputBuffer, deps.getAnalyzeOptions(), completionKind);
@@ -849,6 +860,7 @@ function applyLiveTestRunResult(
   locale: PilotLocale,
   display: TestExplorerDisplaySettings,
   domains: DomainGroup[],
+  startedAt?: number,
 ): void {
   const decision = attributeMatchedLeaves(event.testName, leavesMatchedByName(domains, event.testName));
   const write = new Set(decision.writeKeys);
@@ -871,7 +883,7 @@ function applyLiveTestRunResult(
         run.passed(item);
         break;
       case "failed":
-        run.failed(item, runService.buildFailureMessage(projectDir));
+        run.failed(item, runService.buildFailureMessage(projectDir, undefined, startedAt));
         break;
       default:
         run.skipped(item);
@@ -912,6 +924,7 @@ interface ApplyRunResultsOptions {
   canceled: boolean;
   exitCode: number | null;
   domains: DomainGroup[];
+  startedAt?: number;
 }
 
 function applyRunResults(opts: ApplyRunResultsOptions): void {
@@ -1016,7 +1029,7 @@ function applyMatchedOutcomeToRun(
     case "failed":
       opts.run.failed(
         item,
-        opts.runService.buildFailureMessage(opts.projectDir, match.errorMessage),
+        opts.runService.buildFailureMessage(opts.projectDir, match.errorMessage, opts.startedAt),
         match.durationMs,
       );
       break;
@@ -1055,7 +1068,7 @@ function applyStoredOutcomeToRun(
     case "failed":
       opts.run.failed(
         item,
-        opts.runService.buildFailureMessage(opts.projectDir, errorMessage),
+        opts.runService.buildFailureMessage(opts.projectDir, errorMessage, opts.startedAt),
         durationMs,
       );
       break;

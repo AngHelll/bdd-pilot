@@ -37,7 +37,7 @@ const TRX_SECRET = "trx-error-secret";
 
 type RunServiceCtor = new (loadPersisted?: () => RunHistoryEntry[]) => RunService;
 
-type ScriptMode = "complete" | "abort-before" | "abort-during" | "abort-during-with-trx";
+type ScriptMode = "complete" | "abort-before" | "abort-during" | "abort-during-with-trx" | "throw";
 
 interface Script {
   mode: ScriptMode;
@@ -181,6 +181,10 @@ function simulateDotnetTest(
   const trxPath = mod.resolveTrxPath(req);
 
   return (async () => {
+    if (planned.mode === "throw") {
+      throw new Error("runner failed before a result");
+    }
+
     if (planned.mode === "abort-before") {
       return {
         exitCode: null,
@@ -720,6 +724,44 @@ describe("RunService.runExecution characterization", { concurrency: false }, () 
     assert.strictEqual(runService.getLastRunSnapshot()?.summary.failed, 0);
   });
 
+  it("does not seal when the runner throws before a result", async () => {
+    const projectDir = createProject();
+    const runService = service();
+    script = { mode: "throw" };
+    let completed = 0;
+    const sub = runService.onRunCompleted(() => {
+      completed += 1;
+    });
+    await assert.rejects(
+      () => runService.runExecution(executionRequest(projectDir, [scenarioTarget(projectDir)])),
+      /runner failed before a result/,
+    );
+    sub.dispose();
+    assert.strictEqual(completed, 0);
+    assert.strictEqual(runService.getHistory().length, 0);
+    assert.strictEqual(runService.hasUnrecordedFinish(), false);
+  });
+
+  it("does not admit a run whose preflight is denied", async () => {
+    const projectDir = createProject();
+    const runService = service();
+    let completed = 0;
+    const sub = runService.onRunCompleted(() => {
+      completed += 1;
+    });
+    const result = await runService.run(
+      executionRequest(projectDir, [scenarioTarget(projectDir)], {
+        stage: "prod",
+        settings: { ...DEFAULT_SETTINGS, allowProductionRuns: false },
+      }),
+    );
+    sub.dispose();
+    assert.strictEqual(result.historyEntry, undefined);
+    assert.strictEqual(result.startedAt, undefined);
+    assert.strictEqual(completed, 0);
+    assert.strictEqual(runService.getHistory().length, 0);
+  });
+
   it("records no history when the run aborts before any result", async () => {
     const projectDir = createProject();
     const target = scenarioTarget(projectDir);
@@ -1242,6 +1284,15 @@ describe("RunService.runExecution characterization", { concurrency: false }, () 
     assert.strictEqual(finishedFirst.historyEntry?.origin, "command");
     assert.strictEqual(runService.getLastRunSnapshot()?.projectKey, keyA);
     assert.strictEqual(runService.getLastRunSnapshot()?.executionId, finishedFirst.historyEntry?.id);
+    assert.strictEqual(runService.getLastRunSnapshot()?.timestamp, finishedFirst.historyEntry?.timestamp);
+    assert.strictEqual(
+      finishedFirst.historyEntry?.durationMs,
+      Math.max(0, (finishedFirst.historyEntry?.timestamp ?? 0) - (finishedFirst.historyEntry?.startedAt ?? 0)),
+    );
+    assert.strictEqual(
+      second.historyEntry?.durationMs,
+      Math.max(0, (second.historyEntry?.timestamp ?? 0) - (second.historyEntry?.startedAt ?? 0)),
+    );
     const dto = mapLastRun(runService.getLastRunSnapshot()!);
     assert.strictEqual(dto.projectKey, keyA);
     assert.strictEqual(dto.projectLabel, "A.csproj");

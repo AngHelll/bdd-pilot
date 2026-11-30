@@ -15,7 +15,7 @@ import {
   writeLastFailureArtifact,
 } from "../core/diagnostics/lastFailureArtifact";
 import { classifyRunCompletion, RunCompletionKind } from "../core/diagnostics/runOutcomeClass";
-import { AnalyzeDotnetOutputOptions } from "../core/diagnostics/analyzer";
+import { AnalyzeDotnetOutputOptions, Diagnostic, analyzeDotnetOutput } from "../core/diagnostics/analyzer";
 import { loadStageEnv } from "../core/config/envFile";
 import { ParallelismMode, RunnerSettings, Stage } from "../core/config/types";
 import { PilotLocale, t } from "../core/i18n";
@@ -23,10 +23,18 @@ import { DomainGroup } from "../core/gherkin/model";
 import { findRecentEvidence } from "../core/results/evidence";
 import { ResultAcceptance } from "../core/results/resultAcceptance";
 import {
+  admitExecution,
+  attachInvocationClock,
+  projectFailure,
+  projectSession,
+  sealExecution,
+  toHistoryEntry,
+  type OpenExecutionContext,
+  type SealedExecutionRecord,
+} from "../core/results/executionRecord";
+import {
   buildPublication,
-  durationFromInvocation,
   evidenceNotBefore,
-  historyPublicationFields,
   PublicationRecord,
 } from "../core/results/resultEvidence";
 import {
@@ -35,10 +43,9 @@ import {
   finishResultRead,
   type InvocationTiming,
   sanitizePersistedTiming,
-  sealObservedTiming,
 } from "../core/results/observedTiming";
 import { acceptedSummary, loadRunResults, UnifiedSummary } from "../core/results/resultLoader";
-import { createExecutionId } from "../core/runner/executionIdentity";
+import { createExecutionId, isExecutionId } from "../core/runner/executionIdentity";
 import {
   createDebugTrxFileName,
   resolveTrxPath,
@@ -95,7 +102,6 @@ import {
   trimHistory,
 } from "../core/results/runHistory";
 import {
-  buildSessionRunSnapshot,
   cloneSessionRunSnapshot,
   SessionRunSnapshot,
 } from "../core/results/sessionRunSnapshot";
@@ -157,6 +163,10 @@ export interface RunRequest {
   analyzeOptions?: AnalyzeDotnetOutputOptions;
   /** Local invocation bag. Copied into the history entry at seal time. */
   timing?: InvocationTiming;
+  /** Admission id of the run that produced this rerun, when that id is still known. */
+  priorExecutionId?: string;
+  /** Wall clock of this invocation, taken before spawn. Not a service-wide field. */
+  onRunStarted?: (startedAt: number) => void;
 }
 
 export interface RunServiceResult {
@@ -174,6 +184,8 @@ export interface RunServiceResult {
   debugStarted?: boolean;
   /** Abort escalated to SIGKILL / forced settle (Output `(forced).`). */
   forced?: boolean;
+  /** Acceptance clock of this invocation. Absent when the run never reached spawn. */
+  startedAt?: number;
 }
 
 export interface DebugSessionResult {
@@ -194,21 +206,10 @@ export const BDD_PILOT_DEBUG_SESSION_NAME = "BDD Pilot Debug";
 
 const HISTORY_MAX = 50;
 
-interface InvocationFacts {
-  startedAt: number;
-  executionId: string;
-  publication?: PublicationRecord;
-  timing?: InvocationTiming;
-}
-
 interface PendingDebugSession {
-  trxPath: string;
+  context: OpenExecutionContext;
   req: RunRequest;
-  filter?: string;
   controller: AbortController;
-  /** Captured before `dotnet test`. Acceptance reads this, not `RunService.runStartedAt`. */
-  startedAt: number;
-  executionId: string;
   timing: InvocationTiming;
   rerunEpoch: number;
   runner: DotnetTestRunner;
@@ -234,7 +235,6 @@ export class RunService {
   private lastFailedRunSnapshot: LastRunSnapshot | undefined;
   private lastRunSnapshot: SessionRunSnapshot | undefined;
   private lastEffectiveCommand: EffectiveDotnetCommandSnapshot | undefined;
-  private runStartedAt = 0;
   /** True after a finish that wrote no history entry. Cleared when a finish does. */
   private lastFinishUnrecorded = false;
   private pendingDebug: PendingDebugSession | undefined;
@@ -273,6 +273,15 @@ export class RunService {
       runner,
       mapping,
     });
+  }
+
+  /** Admission id of the run that installed the current ready slot. Absent when the slot has none. */
+  sourceExecutionIdForSessionRerun(): string | undefined {
+    if (this.rerunSlot.status !== "ready") {
+      return undefined;
+    }
+    const source = this.rerunSlot.record.sourceExecutionId;
+    return source && isExecutionId(source) ? source : undefined;
   }
 
   getLastFailedRunSnapshot(): LastRunSnapshot | undefined {
@@ -368,6 +377,7 @@ export class RunService {
     }
 
     const executionId = createExecutionId();
+    const context = this.openContext(req, selection, executionId);
     const rerunEpoch = this.claimRerunEpoch();
     const executed = await executeTestRun({
       selection,
@@ -386,8 +396,9 @@ export class RunService {
       onOutput: req.onOutput,
       onStart: req.onStart,
       onProgress: req.onProgress,
-      onRunStarted: (startedAt) => {
-        this.runStartedAt = startedAt;
+      onInvocationPrepared: ({ startedAt, sent }) => {
+        attachInvocationClock(context, startedAt, sent);
+        req.onRunStarted?.(startedAt);
       },
       onEffectiveCommand: (dotnetPath, args) => {
         this.rememberEffectiveCommand(dotnetPath, args, "run");
@@ -395,86 +406,22 @@ export class RunService {
       timing: req.timing,
     });
 
-    const processResult = {
+    const finished = this.observeFinish({
+      context,
+      req,
+      rerunEpoch,
       exitCode: executed.exitCode,
       canceled: executed.canceled,
-      trxPath: executed.trxPath,
-    };
-    const scenarios = sanitizeScenarioRecords(executed.matchedScenarios);
-    const publication = buildPublication({
-      acceptance: executed.acceptance,
-      canceled: executed.canceled,
-      liveCompleted: executed.liveState.completed,
-    });
-    const facts: InvocationFacts = {
-      startedAt: executed.startedAt,
-      executionId,
-      publication,
+      rerunCanceled: executed.canceled,
+      summary: executed.summary,
+      live: executed.liveState,
+      scenarios: executed.matchedScenarios,
+      outputBuffer: executed.outputBuffer,
       timing: executed.timing,
-    };
-    const historyEntry = executed.canceled
-      ? this.recordCanceledHistory(
-          req,
-          executed.filter,
-          executed.summary,
-          executed.liveState,
-          executed.absoluteTrxPath,
-          scenarios,
-          facts,
-        )
-      : this.recordHistory(
-          req,
-          executed.filter,
-          executed.summary,
-          executed.absoluteTrxPath,
-          scenarios,
-          facts,
-        );
-    this.lastFinishUnrecorded = !historyEntry;
-    if (historyEntry) {
-      this.history = trimHistory(this.history, HISTORY_MAX);
-      this._onHistory.fire(this.history);
-      this.traceHistory(req, historyEntry);
-    }
-    this.commitRerun(
-      rerunEpoch,
-      assessRerunFinish({
-        canceled: executed.canceled,
-        publication: publication?.publication,
-        summary: executed.summary,
-        observedFailed: executed.summary?.failed ?? executed.liveState.failed,
-        projectKey: req.projectKey,
-        runner: selection.runner,
-        mapping: req.settings.filterMapping,
-        rawFilter: req.rawFilter,
-        executedFilter: executed.filter,
-        mtpMode: selection.mtp.mode,
-        targets: req.targets,
-        domains: req.domains ?? [],
-      }),
-      req.projectDir,
-    );
-    if (!executed.canceled) {
-      this.updateFailedRunSnapshot(
-        req,
-        executed.filter,
-        processResult,
-        executed.summary,
-        executed.outputBuffer,
-        historyEntry,
-        facts,
-      );
-    }
-    this.updateSessionRunSnapshot(
-      req,
-      executed.filter,
-      processResult,
-      executed.summary,
-      executed.outputBuffer,
-      historyEntry,
-      facts,
-      executed.liveState,
-    );
+      acceptance: executed.acceptance,
+      runner: selection.runner,
+      executedFilter: executed.filter,
+    });
     this.notifyRunCompleted();
 
     return {
@@ -483,10 +430,11 @@ export class RunService {
       trxPath: executed.trxPath,
       summary: executed.summary,
       acceptance: executed.acceptance,
-      publication,
+      publication: finished.publication,
       outputBuffer: executed.outputBuffer,
-      historyEntry,
+      historyEntry: finished.historyEntry,
       forced: executed.forced,
+      startedAt: context.startedAt,
     };
   }
 
@@ -500,97 +448,47 @@ export class RunService {
     }
 
     const timing = pending.timing;
+    const trxPath = pending.context.sent?.trxPath ?? "";
     beginResultRead(timing);
-    const acceptance = loadRunResults(pending.req.projectDir, pending.trxPath, {
+    const acceptance = loadRunResults(pending.req.projectDir, trxPath, {
       mode: "run",
-      startedAt: pending.startedAt,
+      startedAt: pending.context.startedAt,
     });
     const summary = acceptedSummary(acceptance);
-    const publication = buildPublication({
-      acceptance,
-      canceled: pending.controller.signal.aborted,
-      liveCompleted: 0,
-    });
+    finishResultRead(timing);
     const matchedScenarios =
       summary && summary.total > 0 ? this.buildScenarioRecords(pending.req, summary) : [];
-    finishResultRead(timing);
-    const facts: InvocationFacts = {
-      startedAt: pending.startedAt,
-      executionId: pending.executionId,
-      publication,
+    const finished = this.observeFinish({
+      context: pending.context,
+      req: pending.req,
+      rerunEpoch: pending.rerunEpoch,
+      exitCode: summary && summary.total > 0 ? 0 : 1,
+      canceled: false,
+      rerunCanceled: pending.controller.signal.aborted,
+      summary,
+      scenarios: matchedScenarios,
+      outputBuffer: "",
       timing,
-    };
+      acceptance,
+      runner: pending.runner,
+      executedFilter: pending.context.sent?.vstestFilter,
+    });
     const completionKind = classifyRunCompletion({
       exitCode: summary && summary.total > 0 ? 0 : 1,
       canceled: pending.controller.signal.aborted,
       summary,
       outputBuffer: "",
     });
-
-    let historyEntry: RunHistoryEntry | undefined;
-    if (summary && summary.total > 0) {
-      const absoluteTrxPath = toAbsoluteTrxPath(pending.trxPath);
-      historyEntry = this.recordHistory(
-        pending.req,
-        pending.filter,
-        summary,
-        absoluteTrxPath,
-        matchedScenarios,
-        facts,
-      );
-      if (historyEntry) {
-        this.history = trimHistory(this.history, HISTORY_MAX);
-        this._onHistory.fire(this.history);
-        this.traceHistory(pending.req, historyEntry);
-      }
-      this.updateFailedRunSnapshot(
-        pending.req,
-        pending.filter,
-        { exitCode: 0, canceled: false, trxPath: pending.trxPath },
-        summary,
-        "",
-        historyEntry,
-        facts,
-      );
-      this.updateSessionRunSnapshot(
-        pending.req,
-        pending.filter,
-        { exitCode: 0, canceled: false, trxPath: pending.trxPath },
-        summary,
-        "",
-        historyEntry,
-        facts,
-      );
-    }
-    this.lastFinishUnrecorded = !historyEntry;
-    this.commitRerun(
-      pending.rerunEpoch,
-      assessRerunFinish({
-        canceled: pending.controller.signal.aborted,
-        publication: publication?.publication,
-        summary,
-        projectKey: pending.req.projectKey,
-        runner: pending.runner,
-        mapping: pending.req.settings.filterMapping,
-        rawFilter: pending.req.rawFilter,
-        executedFilter: pending.filter,
-        mtpMode: "legacy",
-        targets: pending.req.targets,
-        domains: pending.req.domains ?? [],
-      }),
-      pending.req.projectDir,
-    );
-
     this.notifyRunCompleted();
 
     return {
       summary,
       acceptance,
-      publication,
-      trxPath: pending.trxPath,
+      publication: finished.publication,
+      trxPath,
       completionKind,
-      historyEntry,
-      filter: pending.filter,
+      historyEntry: finished.historyEntry,
+      filter: pending.context.sent?.vstestFilter,
       targets: pending.req.targets,
       stage: pending.req.stage,
       mode: pending.req.mode,
@@ -676,13 +574,22 @@ export class RunService {
     }
 
     const executionId = createExecutionId();
+    const context = this.openContext(req, selection, executionId);
     const trxFileName = createDebugTrxFileName(executionId);
-    const trxPath = resolveTrxPath(req.projectDir, "TestResults", trxFileName);
+    const trxPath = path.resolve(resolveTrxPath(req.projectDir, "TestResults", trxFileName));
     const startedAt = Date.now();
     const timing = copyInvocationTiming(req.timing);
     timing.bracketStart = performance.now();
     timing.processStatus = "not-applicable";
-    this.runStartedAt = startedAt;
+    attachInvocationClock(context, startedAt, {
+      ...(selection.vstestFilter !== undefined ? { vstestFilter: selection.vstestFilter } : {}),
+      mtp:
+        selection.mtp.mode === "resolved"
+          ? { mode: "resolved", args: selection.mtp.args.slice() }
+          : { mode: "legacy" },
+      trxPath,
+    });
+    req.onRunStarted?.(startedAt);
 
     const { dotnetReq } = this.buildDotnetRunRequest(
       req,
@@ -712,12 +619,9 @@ export class RunService {
       });
     }
     const pending: PendingDebugSession = {
-      trxPath,
+      context,
       req,
-      filter,
       controller,
-      startedAt,
-      executionId,
       timing,
       rerunEpoch: this.claimRerunEpoch(),
       runner: selection.runner,
@@ -779,6 +683,7 @@ export class RunService {
       trxPath,
       outputBuffer: "",
       debugStarted: true,
+      startedAt,
     };
   }
 
@@ -816,103 +721,187 @@ export class RunService {
     });
   }
 
-  private historyContextFields(
+  private openContext(
     req: RunRequest,
-  ): Pick<RunHistoryEntry, "projectKey" | "projectLabel" | "origin"> {
-    return {
+    selection: SelectionStrategy,
+    executionId: string,
+  ): OpenExecutionContext {
+    return admitExecution({
+      executionId,
       ...(req.projectKey ? { projectKey: req.projectKey } : {}),
       ...(req.projectLabel ? { projectLabel: req.projectLabel } : {}),
-      ...(isExecutionOrigin(req.origin) ? { origin: req.origin } : {}),
+      ...(req.priorExecutionId && isExecutionId(req.priorExecutionId)
+        ? { priorExecutionId: req.priorExecutionId }
+        : {}),
+      requested: {
+        ...(isExecutionOrigin(req.origin) ? { origin: req.origin } : {}),
+        runKind: resolveRunKind({ debug: req.debug, runKind: req.runKind }),
+        stage: req.stage,
+        mode: req.mode,
+        scopeLabels: formatRunTargetScopeLabels(req.targets),
+        targets: req.targets,
+        rawFilter: req.rawFilter,
+      },
+      resolved: selection,
+    });
+  }
+
+  private observeFinish(input: {
+    context: OpenExecutionContext;
+    req: RunRequest;
+    rerunEpoch: number;
+    exitCode: number | null;
+    canceled: boolean;
+    rerunCanceled: boolean;
+    summary?: UnifiedSummary;
+    live?: LiveProgressState;
+    scenarios: ScenarioRunRecord[];
+    outputBuffer: string;
+    timing?: InvocationTiming;
+    acceptance: import("../core/results/resultAcceptance").ResultAcceptance;
+    runner: DotnetTestRunner;
+    executedFilter?: string;
+  }): { historyEntry?: RunHistoryEntry; publication?: PublicationRecord } {
+    const finishedAt = Date.now();
+    const bracketEnd = performance.now();
+    const publication = buildPublication({
+      acceptance: input.acceptance,
+      canceled: input.canceled,
+      liveCompleted: input.live?.completed ?? 0,
+    });
+    const trxSummary = input.summary
+      ? {
+          total: input.summary.total,
+          passed: input.summary.passed,
+          failed: input.summary.failed,
+          skipped: input.summary.skipped,
+          results: input.summary.results,
+        }
+      : undefined;
+    const analyzed = analyzeDotnetOutput(input.outputBuffer, {
+      ...input.req.analyzeOptions,
+      trxSummary,
+    }).map((diagnostic) => ({
+      ...diagnostic,
+      title: sanitize(diagnostic.title),
+      detail: diagnostic.detail ? sanitize(diagnostic.detail) : undefined,
+    }));
+    const seal = sealExecution(input.context, {
+      finishedAt,
+      exitCode: input.exitCode,
+      canceled: input.canceled,
+      summary: input.summary,
+      live: input.live,
+      scenarios: input.scenarios,
+      diagnostics: analyzed.map(({ code, severity, title, detail }) => ({
+        code,
+        severity,
+        title,
+        ...(detail !== undefined ? { detail } : {}),
+      })),
+      timing: input.timing,
+      bracketEnd,
+      publication,
+      acceptance: input.acceptance,
+    });
+    this.lastFinishUnrecorded = seal.kind === "unrecorded";
+    let historyEntry: RunHistoryEntry | undefined;
+    if (seal.kind === "recorded") {
+      historyEntry = toHistoryEntry(seal.record);
+      this.history.push(historyEntry);
+      this.history = trimHistory(this.history, HISTORY_MAX);
+      this._onHistory.fire(this.history);
+      this.traceHistory(input.req, historyEntry);
+      this.projectRecorded(seal.record, input.req, {
+        exitCode: input.exitCode,
+        canceled: input.canceled,
+        outputBuffer: input.outputBuffer,
+        diagnostics: analyzed,
+        trxSummary,
+      });
+    }
+    const sentMode = input.context.sent?.mtp.mode ?? "legacy";
+    this.commitRerun(
+      input.rerunEpoch,
+      assessRerunFinish({
+        canceled: input.rerunCanceled,
+        publication: publication?.publication,
+        summary: input.summary,
+        observedFailed: input.summary?.failed ?? input.live?.failed,
+        projectKey: input.req.projectKey,
+        runner: input.runner,
+        mapping: input.req.settings.filterMapping,
+        rawFilter: input.req.rawFilter,
+        executedFilter: input.executedFilter,
+        mtpMode: sentMode,
+        targets: input.req.targets,
+        domains: input.req.domains ?? [],
+      }),
+      input.req.projectDir,
+      seal.kind === "recorded" ? seal.record.executionId : undefined,
+    );
+    return {
+      historyEntry,
+      publication: seal.kind === "recorded" ? seal.record.published : undefined,
     };
   }
 
-  private recordHistory(
+  private projectRecorded(
+    record: SealedExecutionRecord,
     req: RunRequest,
-    filter: string | undefined,
-    summary: UnifiedSummary | undefined,
-    trxPath: string | undefined,
-    scenarios: ScenarioRunRecord[],
-    facts: InvocationFacts,
-  ): RunHistoryEntry | undefined {
-    if (!summary) {
-      return undefined;
+    extras: {
+      exitCode: number | null;
+      canceled: boolean;
+      outputBuffer: string;
+      diagnostics: Diagnostic[];
+      trxSummary?: import("../core/diagnostics/aiFailureContext").LastRunSnapshot["trxSummary"];
+    },
+  ): void {
+    const evidence = findRecentEvidence(req.projectDir, evidenceNotBefore(record.observed.startedAt)).map(
+      (item) => ({
+        kind: item.kind,
+        path: item.absolutePath,
+      }),
+    );
+    this.lastRunSnapshot = projectSession(record, {
+      projectDir: req.projectDir,
+      testTarget: req.testTarget,
+      exitCode: extras.exitCode,
+      evidence,
+      diagnostics: extras.diagnostics,
+    });
+    if (extras.canceled) {
+      return;
     }
-
-    const clock = invocationClock();
-    const entry: RunHistoryEntry = {
-      id: facts.executionId,
-      timestamp: clock.finishedAt,
-      stage: req.stage,
-      mode: req.mode,
-      scopeLabel: formatRunTargetScopeLabels(req.targets).join(" | "),
-      filter,
-      passed: summary.passed,
-      failed: summary.failed,
-      skipped: summary.skipped,
-      total: summary.total,
-      ...optionalDuration(facts?.startedAt, clock.finishedAt),
-      ...sealedTimingFields(facts.timing, clock.bracketEnd),
-      scenarios,
-      status: "completed",
-      runKind: resolveRunKind({ debug: req.debug, runKind: req.runKind }),
-      ...this.historyContextFields(req),
-      trxPath,
-      ...historyPublicationFields(facts.publication, facts.startedAt),
-    };
-    this.history.push(entry);
-    return entry;
-  }
-
-  private recordCanceledHistory(
-    req: RunRequest,
-    filter: string | undefined,
-    summary: UnifiedSummary | undefined,
-    liveState: LiveProgressState,
-    trxPath: string | undefined,
-    scenarioRecords: ScenarioRunRecord[],
-    facts: InvocationFacts,
-  ): RunHistoryEntry | undefined {
-    const hasSummary = !!summary && summary.total > 0;
-    const hasLive = liveState.completed > 0;
-    if (!hasSummary && !hasLive) {
-      return undefined;
+    if (extras.exitCode === 0 && record.observed.counts.failed === 0) {
+      this.lastFailedRunSnapshot = undefined;
+      try {
+        clearLastFailureArtifact(req.projectDir);
+      } catch {
+        // artifact cleanup must not fail the run
+      }
+      return;
     }
-
-    const scenarios = hasSummary ? scenarioRecords : [];
-    const passed = hasSummary ? summary!.passed : liveState.passed;
-    const failed = hasSummary ? summary!.failed : liveState.failed;
-    const skipped = hasSummary ? summary!.skipped : liveState.skipped;
-    const total = hasSummary ? summary!.total : liveState.completed;
-
-    const clock = invocationClock();
-    const entry: RunHistoryEntry = {
-      id: facts.executionId,
-      timestamp: clock.finishedAt,
-      stage: req.stage,
-      mode: req.mode,
-      scopeLabel: formatRunTargetScopeLabels(req.targets).join(" | "),
-      filter,
-      passed,
-      failed,
-      skipped,
-      total,
-      ...optionalDuration(facts?.startedAt, clock.finishedAt),
-      ...sealedTimingFields(facts.timing, clock.bracketEnd),
-      scenarios,
-      status: "canceled",
-      runKind: resolveRunKind({ debug: req.debug, runKind: req.runKind }),
-      ...this.historyContextFields(req),
-      trxPath,
-      ...historyPublicationFields(facts.publication, facts.startedAt),
-    };
-    this.history.push(entry);
-    return entry;
+    this.lastFailedRunSnapshot = projectFailure(record, {
+      projectDir: req.projectDir,
+      testTarget: req.testTarget,
+      exitCode: extras.exitCode,
+      outputForAnalysis: extras.outputBuffer,
+      evidence,
+      trxSummary: extras.trxSummary,
+    });
+    const workspaceRoot = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
+    const artifactResult = writeLastFailureArtifact({
+      snapshot: this.lastFailedRunSnapshot,
+      workspaceRoot,
+    });
+    if (!artifactResult.written && artifactResult.error) {
+      console.warn(`[bdd-pilot] last failure artifact: ${artifactResult.error}`);
+    }
   }
 
   private buildScenarioRecords(req: RunRequest, summary: UnifiedSummary): ScenarioRunRecord[] {
-    return sanitizeScenarioRecords(
-      matchScenarioRecords(req.targets, summary, req.domains ?? []),
-    );
+    return matchScenarioRecords(req.targets, summary, req.domains ?? []);
   }
 
   private claimRerunEpoch(): number {
@@ -920,19 +909,31 @@ export class RunService {
     return this.rerunEpoch;
   }
 
-  private commitRerun(epoch: number, install: RerunInstall, projectDir: string): void {
+  private commitRerun(
+    epoch: number,
+    install: RerunInstall,
+    projectDir: string,
+    sourceExecutionId?: string,
+  ): void {
     if (epoch !== this.rerunEpoch) {
       return;
     }
     if (install.action === "keep") {
       return;
     }
-    this.rerunSlot = install.slot;
+    if (install.slot.status === "ready" && sourceExecutionId && isExecutionId(sourceExecutionId)) {
+      this.rerunSlot = {
+        status: "ready",
+        record: { ...install.slot.record, sourceExecutionId },
+      };
+    } else {
+      this.rerunSlot = install.slot;
+    }
     this.rerunProjectDir = install.slot.status === "ready" ? projectDir : undefined;
   }
 
-  buildFailureMessage(projectDir: string, errorMessage?: string): vscode.TestMessage {
-    const evidence = findRecentEvidence(projectDir, evidenceNotBefore(this.runStartedAt));
+  buildFailureMessage(projectDir: string, errorMessage?: string, startedAt?: number): vscode.TestMessage {
+    const evidence = findRecentEvidence(projectDir, evidenceNotBefore(startedAt));
     const parts: string[] = [];
     if (errorMessage) {
       parts.push(sanitize(errorMessage));
@@ -953,167 +954,6 @@ export class RunService {
       );
     }
     return msg;
-  }
-
-  private updateFailedRunSnapshot(
-    req: RunRequest,
-    filter: string | undefined,
-    result: { exitCode: number | null; canceled: boolean; trxPath: string },
-    summary: UnifiedSummary | undefined,
-    outputBuffer: string,
-    historyEntry?: RunHistoryEntry,
-    facts?: InvocationFacts,
-  ): void {
-    if (result.canceled || !summary) {
-      return;
-    }
-    if (result.exitCode === 0 && summary.failed === 0) {
-      this.lastFailedRunSnapshot = undefined;
-      try {
-        clearLastFailureArtifact(req.projectDir);
-      } catch {
-        // P3.8 — artifact cleanup must not fail the run
-      }
-      return;
-    }
-
-    const failedScenarios =
-      historyEntry?.scenarios
-        .filter((s) => s.outcome === "failed")
-        .map((s) => ({
-          featurePath: s.featurePath,
-          scenarioName: s.scenarioName,
-          errorMessage: s.errorMessage,
-        })) ?? [];
-
-    const evidence = findRecentEvidence(req.projectDir, evidenceNotBefore(facts?.startedAt)).map((e) => ({
-      kind: e.kind,
-      path: e.absolutePath,
-    }));
-
-    this.lastFailedRunSnapshot = {
-      timestamp: Date.now(),
-      stage: req.stage,
-      mode: req.mode,
-      filter,
-      scopeLabels: formatRunTargetScopeLabels(req.targets),
-      projectDir: req.projectDir,
-      testTarget: req.testTarget,
-      exitCode: result.exitCode,
-      projectKey: req.projectKey,
-      summary: {
-        passed: summary.passed,
-        failed: summary.failed,
-        skipped: summary.skipped,
-        total: summary.total,
-        source: summary.source,
-      },
-      outputForAnalysis: outputBuffer,
-      failedScenarios,
-      evidence,
-      trxPath: result.trxPath
-        ? path.relative(req.projectDir, result.trxPath).split(path.sep).join("/")
-        : undefined,
-      trxSummary: {
-        total: summary.total,
-        passed: summary.passed,
-        failed: summary.failed,
-        skipped: summary.skipped,
-        results: summary.results,
-      },
-    };
-
-    const workspaceRoot = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
-    const artifactResult = writeLastFailureArtifact({
-      snapshot: this.lastFailedRunSnapshot,
-      workspaceRoot,
-    });
-    if (!artifactResult.written && artifactResult.error) {
-      console.warn(`[bdd-pilot] last failure artifact: ${artifactResult.error}`);
-    }
-  }
-
-  private updateSessionRunSnapshot(
-    req: RunRequest,
-    filter: string | undefined,
-    result: { exitCode: number | null; canceled: boolean; trxPath: string },
-    summary: UnifiedSummary | undefined,
-    outputBuffer: string,
-    historyEntry?: RunHistoryEntry,
-    facts?: InvocationFacts,
-    liveState?: LiveProgressState,
-  ): void {
-    if (result.canceled) {
-      const hasSummary = !!summary && summary.total > 0;
-      const hasLive = (liveState?.completed ?? 0) > 0;
-      if (!hasSummary && !hasLive) {
-        return;
-      }
-    } else if (!summary) {
-      return;
-    }
-
-    const runSummary = summary
-      ? {
-          passed: summary.passed,
-          failed: summary.failed,
-          skipped: summary.skipped,
-          total: summary.total,
-          source: summary.source,
-        }
-      : {
-          passed: liveState!.passed,
-          failed: liveState!.failed,
-          skipped: liveState!.skipped,
-          total: liveState!.completed,
-        };
-
-    const failedScenarios =
-      historyEntry?.scenarios
-        .filter((s) => s.outcome === "failed")
-        .map((s) => ({
-          featurePath: s.featurePath,
-          scenarioName: s.scenarioName,
-          errorMessage: s.errorMessage,
-        })) ?? [];
-
-    const evidence = findRecentEvidence(req.projectDir, evidenceNotBefore(facts?.startedAt)).map((e) => ({
-      kind: e.kind,
-      path: e.absolutePath,
-    }));
-
-    this.lastRunSnapshot = buildSessionRunSnapshot({
-      timestamp: Date.now(),
-      stage: req.stage,
-      mode: req.mode,
-      filter,
-      scopeLabels: formatRunTargetScopeLabels(req.targets),
-      projectDir: req.projectDir,
-      testTarget: req.testTarget,
-      exitCode: result.exitCode,
-      status: result.canceled ? "canceled" : "completed",
-      executionId: facts?.executionId,
-      projectKey: req.projectKey,
-      projectLabel: req.projectLabel,
-      summary: runSummary,
-      failedScenarios,
-      evidence,
-      trxPath: toAbsoluteTrxPath(result.trxPath),
-      publication: facts?.publication?.publication,
-      outputBuffer,
-      analyzeOptions: {
-        ...req.analyzeOptions,
-        trxSummary: summary
-          ? {
-              total: summary.total,
-              passed: summary.passed,
-              failed: summary.failed,
-              skipped: summary.skipped,
-              results: summary.results,
-            }
-          : req.analyzeOptions?.trxSummary,
-      },
-    });
   }
 
   private notifyRunCompleted(): void {
@@ -1278,47 +1118,3 @@ export class RunService {
   }
 }
 
-/** History and failure snapshots are persisted or re-read later. Keep parser text raw until this copy. */
-function sanitizeStoredError(message: string | undefined): string | undefined {
-  if (message === undefined) {
-    return undefined;
-  }
-  return sanitize(message);
-}
-
-function sanitizeScenarioRecords(records: ScenarioRunRecord[]): ScenarioRunRecord[] {
-  return records.map((record) => ({
-    ...record,
-    errorMessage: sanitizeStoredError(record.errorMessage),
-  }));
-}
-
-function toAbsoluteTrxPath(trxPath: string | undefined): string | undefined {
-  if (!trxPath) {
-    return undefined;
-  }
-  return path.isAbsolute(trxPath) ? trxPath : path.resolve(trxPath);
-}
-
-function invocationClock(): { finishedAt: number; bracketEnd: number } {
-  return { finishedAt: Date.now(), bracketEnd: performance.now() };
-}
-
-function sealedTimingFields(
-  timing: InvocationTiming | undefined,
-  bracketEnd: number,
-): Pick<RunHistoryEntry, "intervals" | "unattributedMs"> {
-  if (!timing) {
-    return {};
-  }
-  const sealed = sealObservedTiming(timing, bracketEnd);
-  return {
-    ...(sealed.intervals ? { intervals: sealed.intervals } : {}),
-    ...(sealed.unattributedMs !== undefined ? { unattributedMs: sealed.unattributedMs } : {}),
-  };
-}
-
-function optionalDuration(startedAt: number | undefined, finishedAt: number): { durationMs?: number } {
-  const durationMs = durationFromInvocation(finishedAt, startedAt);
-  return durationMs === undefined ? {} : { durationMs };
-}

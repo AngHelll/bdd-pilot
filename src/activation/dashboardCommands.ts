@@ -3,6 +3,7 @@ import {
   canClearDashboardHistory,
   DashboardWebviewCommand,
 } from "../core/results/dashboardActions";
+import { isExecutionId } from "../core/runner/executionIdentity";
 import { decideHistoryRerun, performRerunDecision, traceRerunRequest } from "../core/runner/rerunDecision";
 import { resolveFlakyFeaturePath } from "../core/results/flakyDashboard";
 import { RunTarget } from "../core/runner/runTarget";
@@ -15,7 +16,13 @@ import { showRunTerminal } from "./runTerminal";
 
 export type ExecuteRunFn = (
   target: RunTarget | RunTarget[],
-  opts?: { debug?: boolean; rawFilter?: string; runKind?: RunKind; origin?: ExecutionOrigin },
+  opts?: {
+    debug?: boolean;
+    rawFilter?: string;
+    runKind?: RunKind;
+    origin?: ExecutionOrigin;
+    priorExecutionId?: string;
+  },
 ) => Promise<void>;
 
 export interface DashboardCommandsDeps {
@@ -79,13 +86,14 @@ export function createDashboardCommands(deps: DashboardCommandsDeps) {
           domains: deps.treeProvider.getDomains(),
         });
         traceRerunRequest("dashboard", decision);
+        const priorExecutionId = isExecutionId(entry.id) ? entry.id : undefined;
         await performRerunDecision(decision, {
           notify: (toast) => {
             void vscode.window.showInformationMessage(deps.tr(toast));
           },
-          executeTargets: (targets) => deps.executeRun(targets, { origin: "dashboard" }),
+          executeTargets: (targets) => deps.executeRun(targets, { origin: "dashboard", priorExecutionId }),
           executeOpaque: (filter) =>
-            deps.executeRun({ kind: "all" }, { rawFilter: filter, origin: "dashboard" }),
+            deps.executeRun({ kind: "all" }, { rawFilter: filter, origin: "dashboard", priorExecutionId }),
         });
         return;
       }

@@ -12,6 +12,8 @@ import {
   findOutlineExampleMatchInFeature,
   matchesScenarioInFeature,
 } from "../results/scenarioMatch";
+import { fromHistoryEntry } from "../results/executionRecord";
+import { RunHistoryEntry } from "../results/runHistory";
 import { parseTrx, TrxSummary } from "../results/trxParser";
 import { sanitize } from "../../security/sanitizer";
 import { LAST_FAILURE_LOG_NAME } from "./lastFailureArtifact";
@@ -213,7 +215,7 @@ export function resolvePilotFailureLogPath(projectDir: string): string | undefin
 export function buildRehydratedFailureSnapshot(
   input: RehydratedFailureSnapshotInput,
 ): LastRunSnapshot {
-  const logPath = input.logPath ?? resolvePilotFailureLogPath(input.projectDir);
+  const logPath = input.logPath;
   const snapshot = buildFailureSnapshotFromArtifacts({
     projectDir: input.projectDir,
     trxPath: input.trxAbsolutePath,
@@ -241,5 +243,101 @@ export function tryBuildRehydratedFailureSnapshot(
       return undefined;
     }
     throw error;
+  }
+}
+
+/**
+ * Reload Copy for AI from a history entry. Counts and diagnostics come from the entry.
+ * The designated TRX is read only to fill a scenario message the entry omitted.
+ * The side log is not opened.
+ */
+export function buildFailureSnapshotFromHistoryEntry(input: {
+  projectDir: string;
+  entry: RunHistoryEntry;
+  trxAbsolutePath?: string;
+}): LastRunSnapshot | undefined {
+  const facts = fromHistoryEntry(input.entry);
+  if (!facts || facts.counts.failed <= 0) {
+    return undefined;
+  }
+  const failedScenarios: FailedScenarioSnapshot[] = [];
+  const messageTargets: MessageFillTarget[] = [];
+  for (const scenario of facts.scenarios) {
+    if (scenario.outcome !== "failed") {
+      continue;
+    }
+    const snapshot: FailedScenarioSnapshot = {
+      featurePath: scenario.featurePath,
+      scenarioName: scenario.scenarioName,
+      ...(scenario.errorMessage !== undefined ? { errorMessage: scenario.errorMessage } : {}),
+    };
+    failedScenarios.push(snapshot);
+    messageTargets.push({ snapshot, rowIndex: scenario.rowIndex });
+  }
+  fillMissingScenarioMessages(messageTargets, input.trxAbsolutePath);
+  const projectDir = path.resolve(input.projectDir);
+  const published = facts.publication;
+  return {
+    timestamp: facts.finishedAt,
+    stage: input.entry.stage,
+    mode: input.entry.mode,
+    ...(facts.filter !== undefined ? { filter: facts.filter } : {}),
+    scopeLabels: input.entry.scopeLabel ? input.entry.scopeLabel.split(" | ") : [],
+    projectDir,
+    exitCode: null,
+    ...(facts.projectKey ? { projectKey: facts.projectKey } : {}),
+    summary: {
+      passed: facts.counts.passed,
+      failed: facts.counts.failed,
+      skipped: facts.counts.skipped,
+      total: facts.counts.total,
+      ...(published?.publication === "accepted" ? { source: published.source } : {}),
+    },
+    outputForAnalysis: "",
+    failedScenarios,
+    evidence: [],
+    ...(input.trxAbsolutePath
+      ? { trxPath: path.relative(projectDir, input.trxAbsolutePath).split(path.sep).join("/") }
+      : {}),
+    provenance: "rehydrated-trx",
+    ...(facts.diagnostics ? { persistedDiagnostics: facts.diagnostics.map((item) => ({ ...item })) } : {}),
+  };
+}
+
+interface MessageFillTarget {
+  snapshot: FailedScenarioSnapshot;
+  /** Present when the sealed row already names an outline row. */
+  rowIndex?: number;
+}
+
+/**
+ * Copies a missing error only when the stored scenario name is exactly one TRX
+ * test name and no other pending row has that name. A unique substring is not
+ * identity. A known `rowIndex` is not that test name, so the message is omitted.
+ */
+function fillMissingScenarioMessages(targets: MessageFillTarget[], trxAbsolutePath: string | undefined): void {
+  if (!trxAbsolutePath || targets.every((target) => target.snapshot.errorMessage)) {
+    return;
+  }
+  let summary: TrxSummary | undefined;
+  try {
+    summary = parseTrx(fs.readFileSync(trxAbsolutePath, "utf8"));
+  } catch {
+    return;
+  }
+  const failed = summary.results.filter((result) => result.outcome === "failed" && result.errorMessage);
+  const pending = targets.filter((target) => !target.snapshot.errorMessage);
+  for (const target of pending) {
+    if (target.rowIndex !== undefined) {
+      continue;
+    }
+    const sameName = pending.filter((item) => item.snapshot.scenarioName === target.snapshot.scenarioName);
+    if (sameName.length !== 1) {
+      continue;
+    }
+    const matches = failed.filter((result) => result.testName === target.snapshot.scenarioName);
+    if (matches.length === 1 && matches[0].errorMessage) {
+      target.snapshot.errorMessage = sanitize(matches[0].errorMessage);
+    }
   }
 }

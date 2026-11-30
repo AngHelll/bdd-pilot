@@ -8,6 +8,8 @@ export interface ScenarioRunRecord {
   outcome: TestOutcome;
   durationMs?: number;
   errorMessage?: string;
+  /** Present only when the matcher returned an outline row. Absence is not row zero. */
+  rowIndex?: number;
 }
 
 export type RunHistoryStatus = "completed" | "canceled";
@@ -82,6 +84,33 @@ export interface RunHistoryEntry {
    * inside the bracket without overlap. Not a subtraction from `durationMs`.
    */
   unattributedMs?: number;
+  /** Structured request. Absent on legacy entries: the intent is unknown, not empty. */
+  targetKeys?: Array<
+    | { kind: "all" }
+    | { kind: "tag"; tag: string }
+    | { kind: "domain"; name: string }
+    | { kind: "feature"; path: string; name: string }
+    | { kind: "scenario"; path: string; name: string; line: number }
+    | { kind: "outlineRow"; path: string; name: string; line: number; rowIndex: number }
+  >;
+  /** Raw filter when it differed from the sent VSTest clause. */
+  requestedFilter?: string;
+  precision?: "specific" | "approximate" | "unknown" | "unfiltered";
+  /** Present only together with `precision: "approximate"`. */
+  reason?: string;
+  runner?: "vstest" | "mtp";
+  mtpMode?: "legacy" | "resolved";
+  mtpArgs?: string[];
+  /** Absent on legacy entries. That is unknown, not `none` and not `matcher-v1`. */
+  attribution?: "matcher-v1" | "none";
+  diagnostics?: Array<{
+    code: string;
+    severity: "error" | "warning" | "info";
+    title: string;
+    detail?: string;
+  }>;
+  /** Prior admission id copied from the slot or the chosen history entry. */
+  priorExecutionId?: string;
 }
 
 /** Legacy entries without `runKind` behave as a normal run. */

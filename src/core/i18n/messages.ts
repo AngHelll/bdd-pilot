@@ -362,6 +362,7 @@ const EN = {
   "toast.effectiveCommandCopied": "Effective dotnet command copied to clipboard.",
   "ai.rehydratedFromTrxNote":
     "Source: rehydrated from TRX `{file}` (may not match current code).",
+  "ai.outputNotRetained": "The original output from this run was not retained.",
   "toast.failureContextProdWarning":
     "This context may include staging or production environment details. Review before sharing with external AI.",
   "toast.runSummary": "{failed} failed, {passed} passed, {skipped} skipped ({total} total)",
@@ -975,6 +976,7 @@ const ES: Record<keyof typeof EN, string> = {
   "toast.effectiveCommandCopied": "Comando dotnet efectivo copiado al portapapeles.",
   "ai.rehydratedFromTrxNote":
     "Origen: rehidratado desde TRX `{file}` (puede no coincidir con el código actual).",
+  "ai.outputNotRetained": "La salida original de esta ejecución no se conservó.",
   "toast.failureContextProdWarning":
     "Este contexto puede incluir detalles de entorno staging o producción. Revísalo antes de compartirlo con IA externa.",
   "toast.runSummary": "{failed} fallidos, {passed} correctos, {skipped} omitidos ({total} total)",

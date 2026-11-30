@@ -66,7 +66,7 @@ Optional `projectKey`, `projectLabel`, and `origin` (`tree` | `codeLens` | `comm
 
 Primary source for flaky/runtime trends across passes and failures. Those trends stay global: they are not filtered by `projectKey`.
 
-`runKind`, `publication`, and `source` are **additive** (optional on the wire) since extension 1.79.0. `projectKey`, `projectLabel`, and `origin` are additive since extension 1.80.0, on the same `apiVersion` `1`. Consumers may ignore unknown fields. Older history entries omit `publication`, `source`, `projectKey`, `projectLabel`, and `origin`. Pilot does not assign an entry that lacks `projectKey` to the project that is open, and it does not restore a TRX that has no project association. Observed times added in extension 1.81.0 are not on this API. `getLastRun()`, `getRunHistory()`, and the completion events do not include them.
+`runKind`, `publication`, and `source` are **additive** (optional on the wire) since extension 1.79.0. `projectKey`, `projectLabel`, and `origin` are additive since extension 1.80.0, on the same `apiVersion` `1`. Consumers may ignore unknown fields. Older history entries omit `publication`, `source`, `projectKey`, `projectLabel`, and `origin`. Pilot does not assign an entry that lacks `projectKey` to the project that is open, and it does not restore a TRX that has no project association. Observed times added in extension 1.81.0 are not on this API. The execution record added in extension 1.85.0 stays inside Pilot. `getLastRun()`, `getRunHistory()`, and the completion events do not include those times, and they do not gain fields from that record.
 
 ### Last run (`PilotLastRunDto`)
 

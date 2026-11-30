@@ -2,7 +2,7 @@ import * as path from "path";
 import * as vscode from "vscode";
 import { Stage } from "../core/config/types";
 import { buildAiFailureContext } from "../core/diagnostics/aiFailureContext";
-import { tryBuildRehydratedFailureSnapshot } from "../core/diagnostics/failureSnapshotFromArtifacts";
+import { buildFailureSnapshotFromHistoryEntry } from "../core/diagnostics/failureSnapshotFromArtifacts";
 import {
   buildFailureTriage,
 } from "../core/diagnostics/failureTriage";
@@ -189,18 +189,15 @@ export function createCopyFailureContextForAi(deps: {
           maxAgeMs: outcomeAge.maxAgeMs,
         });
         if (matched) {
-          snapshot = tryBuildRehydratedFailureSnapshot({
+          snapshot = buildFailureSnapshotFromHistoryEntry({
             projectDir: ctx.projectDir,
+            entry: matched.entry,
             trxAbsolutePath: matched.candidate.absolutePath,
-            trxMtimeMs: matched.candidate.mtimeMs,
-            history: {
-              stage: matched.entry.stage,
-              mode: matched.entry.mode,
-              filter: matched.entry.filter,
-            },
           });
           if (snapshot) {
-            snapshot.projectKey = active.projectKey;
+            if (!snapshot.projectKey) {
+              snapshot.projectKey = active.projectKey;
+            }
             if (decision.mayReplaceStored) {
               deps.runService.hydrateLastFailedRunSnapshot(snapshot);
             }
@@ -240,6 +237,10 @@ export function createCopyFailureContextForAi(deps: {
       rehydratedFromTrxNote:
         snapshot.provenance === "rehydrated-trx"
           ? deps.tr("ai.rehydratedFromTrxNote", { file: trxFile })
+          : undefined,
+      outputNotRetainedNote:
+        snapshot.provenance === "rehydrated-trx" && !snapshot.outputForAnalysis.trim()
+          ? deps.tr("ai.outputNotRetained")
           : undefined,
     });
     await vscode.env.clipboard.writeText(markdown);

@@ -15,6 +15,9 @@ import {
 import { isTraceEnabled, resetTraceState } from "../core/observability/lifecycleTrace";
 import { executeTestRun, ExecuteTestRunInput, RunDotnetTestFn } from "../core/runner/executeTestRun";
 import { RunTarget } from "../core/runner/runTarget";
+import { readProjectSelectionFacts } from "../core/runner/selectionFacts";
+import { resolveInvocationSelection } from "../core/runner/selectionResolver";
+import { readTestRunner } from "../core/runner/testRunner";
 
 const tempDirs: string[] = [];
 
@@ -144,7 +147,7 @@ function input(
   run: RunDotnetTestFn,
   overrides: Partial<ExecuteTestRunInput> = {},
 ): ExecuteTestRunInput {
-  return {
+  const base: ExecuteTestRunInput = {
     targets,
     stage: "test",
     mode: "parallel",
@@ -153,8 +156,26 @@ function input(
     totalExpected: 1,
     executionId: "e0123456789abcdef",
     runDotnetTest: run,
+    selection: overrides.selection ?? {
+      precision: "unknown",
+      scope: "unknown",
+      runner: "vstest",
+      mtp: { mode: "legacy" },
+    },
     ...overrides,
   };
+  if (!overrides.selection) {
+    base.selection = resolveInvocationSelection({
+      rawFilter: base.rawFilter,
+      targets: base.targets,
+      domains: base.domains ?? [],
+      mapping: base.settings.filterMapping,
+      runner: readTestRunner(base.projectDir, process.env),
+      facts: readProjectSelectionFacts(base.testTarget, base.projectDir),
+      projectDir: base.projectDir,
+    });
+  }
+  return base;
 }
 
 describe("executeTestRun", () => {
@@ -381,6 +402,7 @@ describe("executeTestRun", () => {
     assert.strictEqual(result.matchedScenarios.length, 1);
     assert.strictEqual(result.matchedScenarios[0].scenarioLine, 8);
     assert.strictEqual(result.matchedScenarios[0].scenarioName, "Add item");
+    assert.strictEqual(result.matchedScenarios[0].rowIndex, 1);
     assert.ok(!result.matchedScenarios[0].scenarioName.includes("row"));
   });
 

@@ -501,13 +501,14 @@ export function registerExtensionCommands(deps: RegisterCommandsDeps): vscode.Di
       );
       const origin = surface === "dashboard" || surface === "post-run" ? surface : "command";
       traceRerunRequest(origin, decision);
+      const priorExecutionId = deps.runService.sourceExecutionIdForSessionRerun();
       await performRerunDecision(decision, {
         notify: (toast) => {
           void vscode.window.showInformationMessage(deps.tr(toast));
         },
-        executeTargets: (targets) => deps.executeRun(targets, { origin: "command" }),
+        executeTargets: (targets) => deps.executeRun(targets, { origin: "command", priorExecutionId }),
         executeOpaque: (filter) =>
-          deps.executeRun({ kind: "all" }, { rawFilter: filter, origin: "command" }),
+          deps.executeRun({ kind: "all" }, { rawFilter: filter, origin: "command", priorExecutionId }),
       });
     }),
 

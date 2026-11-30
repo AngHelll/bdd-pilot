@@ -55,13 +55,14 @@ export type RerunSlot =
 
 /** Session memory for one invocation. Not history and not API v1. */
 export type StoredRerun =
-  | { kind: "intent"; projectKey: string; targets: RunTarget[] }
+  | { kind: "intent"; projectKey: string; targets: RunTarget[]; sourceExecutionId?: string }
   | {
       kind: "opaque";
       projectKey: string;
       runner: DotnetTestRunner;
       mapping: FilterMappingConfig;
       filter: string;
+      sourceExecutionId?: string;
     };
 
 export type RerunInstall =

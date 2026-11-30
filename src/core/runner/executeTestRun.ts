@@ -26,10 +26,10 @@ import {
 } from "./dotnetTest";
 import { resolveRunSettingsPath } from "./runSettingsPath";
 import { resolveEffectiveRunFlags } from "./stageRunFlags";
+import { SentSelection } from "../results/executionRecord";
 import { readTestRunner } from "./testRunner";
-import { readProjectSelectionFacts } from "./selectionFacts";
-import { resolveInvocationSelection, SelectionStrategy } from "./selectionResolver";
-import { createRunTrxFileName } from "./trxArgs";
+import { SelectionStrategy } from "./selectionResolver";
+import { createRunTrxFileName, resolveTrxPath } from "./trxArgs";
 
 export type RunDotnetTestFn = (
   req: DotnetRunRequest,
@@ -103,14 +103,18 @@ export function matchScenarioRecords(
   for (const result of summary.results) {
     const match = matchRunTarget(targets, result.testName, domains);
     if (match) {
-      scenarios.push({
+      const row: ScenarioRunRecord = {
         featurePath: match.feature.filePath,
         scenarioLine: match.scenario.line,
         scenarioName: match.scenario.name,
         outcome: result.outcome,
         durationMs: result.durationMs,
         errorMessage: result.errorMessage,
-      });
+      };
+      if (match.target.kind === "outlineRow") {
+        row.rowIndex = match.target.example.rowIndex;
+      }
+      scenarios.push(row);
     }
   }
   if (scenarios.length === 0) {
@@ -152,11 +156,13 @@ export interface ExecuteTestRunInput {
   onRunStarted?: (startedAt: number) => void;
   /** Argv of the `dotnet test` process, before stdout is captured. */
   onEffectiveCommand?: (dotnetPath: string, args: string[]) => void;
+  /** Strategy already chosen for this invocation. This function does not resolve another. */
+  selection: SelectionStrategy;
   /**
-   * Strategy already chosen for this invocation. When omitted, this function
-   * resolves one from the same inputs and does not resolve again later.
+   * Fired after the TRX path is designated and before spawn.
+   * Carries the clock and the selection that will actually be sent.
    */
-  selection?: SelectionStrategy;
+  onInvocationPrepared?: (prepared: { startedAt: number; sent: SentSelection }) => void;
   /** Test seam. Production uses `runDotnetTest`. */
   runDotnetTest?: RunDotnetTestFn;
   /** Invocation bag. Created here when the caller did not pass one. */
@@ -195,24 +201,13 @@ export interface ExecuteTestRunResult {
  * The caller has already applied preflight. This function does not persist or present anything.
  */
 export async function executeTestRun(input: ExecuteTestRunInput): Promise<ExecuteTestRunResult> {
-  const selection =
-    input.selection ??
-    resolveInvocationSelection({
-      rawFilter: input.rawFilter,
-      targets: input.targets,
-      domains: input.domains ?? [],
-      mapping: input.settings.filterMapping,
-      runner: readTestRunner(input.projectDir, process.env),
-      facts: readProjectSelectionFacts(input.testTarget, input.projectDir),
-      projectDir: input.projectDir,
-    });
+  const selection = input.selection;
   const filter = selection.vstestFilter;
   const loadedEnv = loadStageEnv(input.projectDir, input.stage);
   const trxFileName = createRunTrxFileName(input.executionId);
   const timing = input.timing ?? createInvocationTiming();
   const startedAt = Date.now();
   timing.bracketStart = performance.now();
-  input.onRunStarted?.(startedAt);
   const progressParser = new LiveProgressParser(input.totalExpected);
   const dotnetReq = buildDotnetTestRequest({
     settings: input.settings,
@@ -226,6 +221,16 @@ export async function executeTestRun(input: ExecuteTestRunInput): Promise<Execut
     extraEnv: loadedEnv.vars,
     workspaceRoot: input.workspaceRoot,
   });
+  const sent: SentSelection = {
+    ...(filter !== undefined ? { vstestFilter: filter } : {}),
+    mtp:
+      selection.mtp.mode === "resolved"
+        ? { mode: "resolved", args: selection.mtp.args.slice() }
+        : { mode: "legacy" },
+    trxPath: path.resolve(resolveTrxPath(input.projectDir, "TestResults", trxFileName)),
+  };
+  input.onRunStarted?.(startedAt);
+  input.onInvocationPrepared?.({ startedAt, sent });
 
   let outputBuffer = "";
   const capture = (chunk: string): void => {

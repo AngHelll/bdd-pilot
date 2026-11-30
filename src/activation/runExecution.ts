@@ -100,7 +100,13 @@ export interface RunExecutionDeps {
 export function createRunExecutor(deps: RunExecutionDeps) {
   return async function executeRun(
     target: RunTarget | RunTarget[],
-    opts?: { debug?: boolean; rawFilter?: string; runKind?: RunKind; origin?: ExecutionOrigin },
+    opts?: {
+      debug?: boolean;
+      rawFilter?: string;
+      runKind?: RunKind;
+      origin?: ExecutionOrigin;
+      priorExecutionId?: string;
+    },
   ): Promise<void> {
     const operationId = isTraceEnabled() ? nextId(opts?.debug ? "dbg" : "r") : "";
     if (operationId) {
@@ -582,6 +588,7 @@ export function createRunExecutor(deps: RunExecutionDeps) {
             bindingGate: readBindingGate(),
             domains: deps.treeProvider.getDomains(),
             analyzeOptions: readAnalyzeOptions(runLocale),
+            priorExecutionId: opts?.priorExecutionId,
             onProgress,
             onOutput: writeRunStream,
           });

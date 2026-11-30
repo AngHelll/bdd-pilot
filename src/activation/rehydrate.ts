@@ -1,7 +1,7 @@
 import * as path from "path";
 import * as vscode from "vscode";
 import { maybeWriteLastFailureArtifactFromRehydrate } from "../core/diagnostics/lastFailureArtifact";
-import { tryBuildRehydratedFailureSnapshot } from "../core/diagnostics/failureSnapshotFromArtifacts";
+import { buildFailureSnapshotFromHistoryEntry } from "../core/diagnostics/failureSnapshotFromArtifacts";
 import { RehydrateNotice } from "../core/results/rehydrateNotice";
 import { RunTarget } from "../core/runner/runTarget";
 import { acceptedSummary, loadRunResults, UnifiedSummary } from "../core/results/resultLoader";
@@ -200,23 +200,16 @@ export function createRehydrateHandlers(deps: RehydrateDeps) {
     });
     deps.refreshPilotSurfaces();
 
-    const historyMeta = lastHistory
-      ? {
-          stage: lastHistory.stage,
-          mode: lastHistory.mode,
-          filter: lastHistory.filter,
-        }
-      : undefined;
-
-    if (readAiSettings().rehydrateFromTrx && summary.failed > 0 && !deps.isRunActive()) {
-      const aiSnapshot = tryBuildRehydratedFailureSnapshot({
+    if (readAiSettings().rehydrateFromTrx && lastHistory && lastHistory.failed > 0 && !deps.isRunActive()) {
+      const aiSnapshot = buildFailureSnapshotFromHistoryEntry({
         projectDir: ctx.projectDir,
+        entry: lastHistory,
         trxAbsolutePath: latest.absolutePath,
-        trxMtimeMs: latest.mtimeMs,
-        history: historyMeta,
       });
       if (aiSnapshot) {
-        aiSnapshot.projectKey = identity?.projectKey;
+        if (!aiSnapshot.projectKey && identity?.projectKey) {
+          aiSnapshot.projectKey = identity.projectKey;
+        }
         const stored = deps.runService.getLastFailedRunSnapshot();
         if (selectStoredFailureSnapshot(stored, identity?.projectKey).mayReplaceStored) {
           deps.runService.hydrateLastFailedRunSnapshot(aiSnapshot);
@@ -230,7 +223,9 @@ export function createRehydrateHandlers(deps: RehydrateDeps) {
       summary,
       trxMtimeMs: latest.mtimeMs,
       workspaceRoot: vscode.workspace.workspaceFolders?.[0]?.uri.fsPath,
-      history: historyMeta,
+      history: lastHistory
+        ? { stage: lastHistory.stage, mode: lastHistory.mode, filter: lastHistory.filter }
+        : undefined,
     });
     finish("applied");
   }

@@ -6,6 +6,15 @@ Versioning: [Semver](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.85.0] — 2026-11-30
+
+### Changed
+- **One record per run** — Each run keeps its own start time, the selection that was sent, the accepted result, and the failure notes that belong to that run. The history row, the dashboard, and Copy for AI use that same record. A later run does not replace the clock or the counts of an earlier one.
+- **Copy for AI after reload** — Reopening the project builds the failure context from the saved run. A leftover log file is not treated as that run. The original command output is not kept after reload. A missing error is taken from the designated TRX only when the saved scenario name is exactly the test name and the row is not already identified. A similar name is left blank.
+- **Rerun link** — When Failed is run again in the same window, or a saved run is repeated, the new entry can record the earlier run it came from. That link is only the id already known for the request. It does not retry an outline row after reload.
+- **Older history** — Entries saved before this version stay readable. A field that was not stored stays unknown. It is not filled in as the open project, and it is not treated as a verified match.
+- **Public run API** — `apiVersion` stays 1. The record stays inside Pilot. `getLastRun()`, `getRunHistory()`, and the completion events do not gain fields.
+
 ## [1.84.0] — 2026-11-30
 
 ### Changed
