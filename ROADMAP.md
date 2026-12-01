@@ -1,7 +1,7 @@
 # BDD Pilot — Roadmap
 
 > Living document: what shipped, what is in progress, and what comes next.  
-> **Current release: v1.87.0** · **Marketplace: v1.87.0** · **Open VSX: v1.87.0** · **Next: Unified Projections 005** · **1086 unit tests**  
+> **Current release: v1.88.0** · **Marketplace: v1.88.0** · **Open VSX: v1.88.0** · **Next: Historical Projections 005.C** · **1131 unit tests**  
 > **Host (2026-11-14):** VS Code ≥1.145.3 · Node 26.13.1 / 22.23.5 · .NET runtime 8.0.34 + SDK 8.0.428 (plan → .NET 10 LTS)
 
 ---
@@ -22,17 +22,17 @@ Samples ya en `net10.0` donde aplica; runners y máquinas de dogfood deben lleva
 
 | Status | Item |
 |--------|------|
-| ✅ Shipped (GitHub + Marketplace + Open VSX) | v0.1.0 → **v1.87.0** |
+| ✅ Shipped (GitHub + Marketplace + Open VSX) | v0.1.0 → **v1.88.0** |
 | 🔐 Ops | Host OK · **CI Node 22.23.5** aplicado · .NET samples 10.0.x — ver sección Host |
-| 🎯 Next | Unified Projections 005 — not started |
+| 🎯 Next | Historical Projections 005.C — not started |
 | 🎯 Ecosystem | Jarvis cross-ext ✅ |
 | 🏁 Goal | **v1.x** — ecosystem APIs (Run ✅ · gate ✅ · Jarvis Capa B ✅) · dotnet flags ✅ · MCP post-v1.0 |
 
 **Companion extension:** [BDD Guardian](https://github.com/AngHelll/bdd-guardian) (navigation & bindings). Pilot = execution.
 
-Architecture Convergence 003, the reconciliation engine, shipped in v1.86.0 and is closed. It is not Execution Timeline 003. That name is Observed Timing, shipped in v1.81.0. Architecture Convergence 004, Theory Knowledge, shipped in v1.87.0 and is closed. It includes Declared Theory Knowledge 004.A, Data-driven Selection 004.B, and Historical Theory Intelligence 004.C. The next block is Unified Projections 005. It is not started. Explicit Execution Session 006 stays pending.
+Architecture Convergence 003, the reconciliation engine, shipped in v1.86.0 and is closed. It is not Execution Timeline 003. That name is Observed Timing, shipped in v1.81.0. Architecture Convergence 004, Theory Knowledge, shipped in v1.87.0 and is closed. It includes Declared Theory Knowledge 004.A, Data-driven Selection 004.B, and Historical Theory Intelligence 004.C. Architecture Convergence 005 is not closed. 005.A Semantic Integrity and 005.B Native Tree Experience shipped in v1.88.0. Enterprise Project Intelligence 001 also shipped in v1.88.0, and its enterprise validation is still pending. 005.C Historical Projections, 005.D Execution Intelligence, and Explicit Execution Session 006 are not started.
 
-Limits that stay open: legacy attribution code remains for tests and diagnostics; a run without TestDefinitions keeps its counts and does not gain a demonstrated identity; Cucumber coordinates stay located and are not promoted; Test Explorer closes an uncertain item with its terminal skip state, and that close is not a verified skip; tree notes are still grade and reason codes; reload paints the saved verdict without a committed evidence note; assembly freshness is not verified; runner and sample coverage is still limited; there is no full Extension Host UI automation; exposing the verdict to agents needs a later contract. Tooltip readability and hierarchy, mixed languages, and singular forms of older text stay as they are. Projections still repeat information. Census frequencies stay descriptive. The name `invalidateTheoryCache` remains. Source review still covers the whole catalog, so an edit elsewhere can withhold a row that did not change. No compatible evidence does not mean the row never ran. An existing DisplayName filter can still hold a cell value. Row selection can name another row with the same cells, and that row is not added to the request. Run by Tag keeps its current behavior for a tag that exists only on Examples. The full cost of building the tree was not measured. A structured view of this knowledge for agents is still pending.
+Limits that stay open: legacy attribution code remains for tests and diagnostics; a run without TestDefinitions keeps its counts and does not gain a demonstrated identity; Cucumber coordinates stay located and are not promoted; Test Explorer closes an uncertain item with its terminal skip state, and that close is not a verified skip; tree notes are still grade and reason codes; reload paints the saved verdict without a committed evidence note; assembly freshness is not verified; runner and sample coverage is still limited; there is no full Extension Host UI automation; exposing the verdict to agents needs a later contract. Tooltips now lead with identity, state, and the limit that applies. Mixed languages and singular forms of older text stay as they are. Projections still repeat information. Census frequencies stay descriptive. The name `invalidateTheoryCache` remains. Source review still covers the whole catalog, so an edit elsewhere can withhold a row that did not change. No compatible evidence does not mean the row never ran. An existing DisplayName filter can still hold a cell value. Row selection can name another row with the same cells, and that row is not added to the request. Run by Tag keeps its current behavior for a tag that exists only on Examples. The full cost of building the tree was not measured. A structured view of this knowledge for agents is still pending.
 
 ---
 
@@ -1415,4 +1415,4 @@ src/
 
 ---
 
-*Last updated: v1.87.0 theory knowledge published to Marketplace and Open VSX. Architecture Convergence 004 is closed: 004.A declared theory, 004.B data-driven selection, and 004.C historical theory. Next block is Unified Projections 005, not started. Explicit Execution Session 006 stays pending. Residual limits stay open.*
+*Last updated: v1.88.0 published to Marketplace and Open VSX. 005.A Semantic Integrity and 005.B Native Tree Experience are released. Enterprise Project Intelligence 001 is released, with enterprise validation still pending. 005.C, 005.D, and Explicit Execution Session 006 are not started. Block 005 is not closed. Residual limits stay open.*
