@@ -1,3 +1,5 @@
+import { PilotLocale, t } from "../i18n";
+
 /** How run durations appear in the tree and dashboard. */
 export type DurationDisplayMode = "auto" | "ms" | "seconds" | "compact";
 
@@ -33,16 +35,16 @@ export function formatDuration(ms: number, mode: DurationDisplayMode = "auto"): 
  * Tooltip line with primary human scale plus exact milliseconds in parentheses.
  * Example: `Duration: 2.3 s (2341 ms)`
  */
-export function formatDurationTooltip(ms: number): string {
+export function formatDurationTooltip(ms: number, locale: PilotLocale = "en"): string {
   if (!Number.isFinite(ms) || ms < 0) {
-    return "Duration: —";
+    return t(locale, "tooltip.durationMissing");
   }
   const human = formatAuto(ms);
   const exact = `${Math.round(ms)} ms`;
   if (human === exact) {
-    return `Duration: ${human}`;
+    return t(locale, "tooltip.duration", { value: human });
   }
-  return `Duration: ${human} (${exact})`;
+  return t(locale, "tooltip.durationExact", { value: human, exact });
 }
 
 function formatAuto(ms: number): string {

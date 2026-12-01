@@ -214,6 +214,21 @@ describe("pilotRunApiMapper", () => {
     assert.strictEqual(mapHistoryEntry(legacy).publication, undefined);
     assert.strictEqual(mapHistoryEntry(legacy).source, undefined);
 
+    const approximate: RunHistoryEntry = {
+      ...accepted,
+      id: "run-approx",
+      source: "trx",
+      authority: "trx",
+      acceptanceReason: "trx-usable",
+      reason: "row-unmodified",
+      precision: "approximate",
+    };
+    const approximateDto = mapHistoryEntry(approximate);
+    assert.strictEqual(approximateDto.publication, "accepted");
+    assert.strictEqual(approximateDto.source, "trx");
+    assert.strictEqual("precision" in approximateDto, false);
+    assert.strictEqual("reason" in approximateDto, false);
+
     const snapshot = buildSessionRunSnapshot({
       timestamp: 6,
       stage: "test",

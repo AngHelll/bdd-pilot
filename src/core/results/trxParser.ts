@@ -1,5 +1,5 @@
-import * as path from "path";
 import { XMLParser } from "fast-xml-parser";
+import { classifyCodeBaseOwnership } from "../project/pathOwnership";
 
 export type TestOutcome = "passed" | "failed" | "skipped" | "unknown";
 
@@ -7,8 +7,13 @@ export type TestOutcome = "passed" | "failed" | "skipped" | "unknown";
 export interface CompiledIdentity {
   className: string;
   method: string;
-  /** Absent when the TRX omitted codeBase. False only when a path was outside projectDir. */
+  /** Absent when the TRX omitted codeBase. False when ownership is outside or contradictory. */
   assemblyInProject?: boolean;
+  /**
+   * How the discarded codeBase related to the project.
+   * `unknown` is not inside. A contradictory TargetPath is never a directory match.
+   */
+  assemblyRelation?: "equal" | "contained" | "contradictory" | "outside" | "unknown";
 }
 
 export type JoinIssue = "join-missing" | "join-contradictory";
@@ -87,8 +92,10 @@ const parser = new XMLParser({
 });
 
 export interface ParseTrxOptions {
-  /** Used only to decide whether codeBase sits inside the project. The path is discarded. */
+  /** Used only to decide ownership. The path is discarded. */
   projectDir?: string;
+  /** Evaluated TargetPath for this preparation. Omitted when it is unknown. */
+  targetPath?: string;
 }
 
 /**
@@ -112,7 +119,7 @@ export function parseTrx(xml: string, options?: ParseTrxOptions): TrxSummary {
 
   const results: TestResult[] = (Array.isArray(rawResults) ? rawResults : [rawResults])
     .filter((r): r is TrxUnitTestResultNode => Boolean(r && r["@_testName"] !== undefined))
-    .map((r) => toTestResult(r, definitions, options?.projectDir));
+    .map((r) => toTestResult(r, definitions, options));
 
   const counters = parseCounters(run?.ResultSummary?.Counters);
   const totals = reconcileTrxTotals(counters, results);
@@ -223,7 +230,7 @@ function indexTestDefinitions(units: readonly TrxUnitTestNode[]): Map<string, In
 function toTestResult(
   r: TrxUnitTestResultNode,
   definitions: Map<string, IndexedMethod | "contradictory">,
-  projectDir: string | undefined,
+  options: ParseTrxOptions | undefined,
 ): TestResult {
   const result: TestResult = {
     testName: String(r["@_testName"]),
@@ -250,21 +257,20 @@ function toTestResult(
   }
   const compiled: CompiledIdentity = { className: joined.className, method: joined.method };
   if (joined.codeBase) {
-    compiled.assemblyInProject = codeBaseInsideProject(joined.codeBase, projectDir);
+    const verdict = classifyCodeBaseOwnership({
+      codeBase: joined.codeBase,
+      projectDir: options?.projectDir,
+      targetPath: options?.targetPath,
+    });
+    compiled.assemblyRelation = verdict.kind === "equal" ? "equal" : verdict.kind;
+    if (verdict.kind === "equal" || verdict.kind === "contained") {
+      compiled.assemblyInProject = true;
+    } else if (verdict.kind === "contradictory" || verdict.kind === "outside") {
+      compiled.assemblyInProject = false;
+    }
   }
   result.compiled = compiled;
   return result;
-}
-
-function codeBaseInsideProject(codeBase: string, projectDir: string | undefined): boolean | undefined {
-  if (!projectDir) {
-    return undefined;
-  }
-  const relative = path.relative(projectDir, codeBase);
-  if (!relative || relative.startsWith("..") || path.isAbsolute(relative)) {
-    return false;
-  }
-  return true;
 }
 
 function normalizeOutcome(outcome: unknown): TestOutcome {

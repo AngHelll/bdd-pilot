@@ -269,21 +269,25 @@ export function censusDeclaredOutline(outline: DeclaredOutline): TheoryCensus {
   };
 }
 
+export interface DeclaredOutlineFormatOptions {
+  /** The caller already placed the short incomplete warning in the limitation section. */
+  omitIncompleteBanner?: boolean;
+}
+
 export function formatDeclaredOutlineMarkdown(
   outline: DeclaredOutline,
   census: TheoryCensus,
   locale: PilotLocale,
+  options?: DeclaredOutlineFormatOptions,
 ): string {
   const lines: string[] = [];
   let capped = false;
   if (outline.blocks.length === 0 && outline.rows.length === 0) {
     lines.push(t(locale, "tooltip.noExamples"));
   } else {
-    lines.push(
-      t(locale, "tooltip.blocksRows", { blocks: census.blockCount, rows: census.rowCount }),
-    );
+    lines.push(blocksAndRows(census.blockCount, census.rowCount, locale));
   }
-  if (outline.incomplete) {
+  if (outline.incomplete && !options?.omitIncompleteBanner) {
     lines.push(t(locale, "tooltip.incomplete"));
   }
   if (census.headersDifferAcrossBlocks) {
@@ -359,12 +363,8 @@ export function formatDeclaredOutlineMarkdown(
   return lines.join("\n");
 }
 
-export function formatDeclaredRowMarkdown(
-  outline: DeclaredOutline,
-  census: TheoryCensus,
-  row: DeclaredRow,
-  locale: PilotLocale,
-): string {
+/** Cells of one Examples row. They are identity, not a census. */
+export function formatDeclaredRowCells(row: DeclaredRow, locale: PilotLocale): string {
   const lines: string[] = [];
   const shown = row.cells.slice(0, ROW_MAX_COLUMNS);
   for (const cell of shown) {
@@ -373,13 +373,35 @@ export function formatDeclaredRowMarkdown(
   if (row.cells.length > shown.length) {
     lines.push(t(locale, "tooltip.moreColumns", { count: row.cells.length - shown.length }));
   }
+  return lines.join("\n");
+}
+
+/** Duplicate-group and parse notes for one row. Empty when the row has neither. */
+export function formatDeclaredRowNotes(
+  outline: DeclaredOutline,
+  census: TheoryCensus,
+  row: DeclaredRow,
+  locale: PilotLocale,
+): string | undefined {
+  const lines: string[] = [];
   const group = census.duplicateGroups.find((item) => item.rowIndexes.includes(row.rowIndex));
   if (group) {
     lines.push(formatDuplicateGroup(group, locale));
   }
   const rowLosses = outline.losses.filter((loss) => lossMentionsRow(loss, row));
   appendLosses(lines, rowLosses, locale);
-  return lines.join("\n");
+  return lines.length > 0 ? lines.join("\n") : undefined;
+}
+
+export function formatDeclaredRowMarkdown(
+  outline: DeclaredOutline,
+  census: TheoryCensus,
+  row: DeclaredRow,
+  locale: PilotLocale,
+): string {
+  const notes = formatDeclaredRowNotes(outline, census, row, locale);
+  const cells = formatDeclaredRowCells(row, locale);
+  return notes ? `${cells}\n${notes}` : cells;
 }
 
 function declaredBlocks(scenario: ScenarioInfo): DeclaredBlock[] {
@@ -581,7 +603,14 @@ function formatHeaderLine(header: HeaderCensus, locale: PilotLocale): string {
 
 function formatDistinct(value: DistinctValue, locale: PilotLocale): string {
   const label = value.empty ? t(locale, "tooltip.emptyValue") : escapeTooltipText(value.text);
-  return t(locale, "tooltip.valueCount", { value: label, count: value.count });
+  const key = value.count === 1 ? "tooltip.valueCountOne" : "tooltip.valueCount";
+  return t(locale, key, { value: label, count: value.count });
+}
+
+function blocksAndRows(blocks: number, rows: number, locale: PilotLocale): string {
+  const blockText = blocks === 1 ? t(locale, "tooltip.blockOne") : t(locale, "tooltip.blocks", { count: blocks });
+  const rowText = rows === 1 ? t(locale, "tooltip.censusRowOne") : t(locale, "tooltip.censusRows", { count: rows });
+  return t(locale, "tooltip.blocksRowsJoin", { blocks: blockText, rows: rowText });
 }
 
 function formatCell(cell: DeclaredCell, locale: PilotLocale): string {

@@ -27,7 +27,8 @@ describe("outcomeRollup", () => {
     assert.strictEqual(rollup.withResults, 2);
     assert.strictEqual(rollup.passed, 1);
     assert.strictEqual(rollup.failed, 0);
-    assert.strictEqual(rollupSeverity(rollup), "passed");
+    assert.strictEqual(rollup.unknown, 1);
+    assert.strictEqual(rollupSeverity(rollup), "unverified");
   });
 });
 

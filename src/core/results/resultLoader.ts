@@ -24,6 +24,8 @@ export interface LoadRunResultsContext {
   /** Defaults to `run`. Omitted context is a run without a clock. */
   mode?: ResultAcceptanceContext["mode"];
   startedAt?: number;
+  /** Evaluated TargetPath. Omitted when this preparation did not acquire one. */
+  targetPath?: string;
 }
 
 const CUCUMBER_CANDIDATES = [
@@ -44,7 +46,7 @@ export function loadRunResults(
   trxPath?: string,
   context?: LoadRunResultsContext,
 ): ResultAcceptance {
-  const trx = interpretTrx(trxPath, projectDir);
+  const trx = interpretTrx(trxPath, projectDir, context?.targetPath);
   const cucumber = findAndParseCucumber(projectDir);
   const decision = acceptResultArtifacts({
     context: {
@@ -71,7 +73,7 @@ export function acceptedSummary(decision: ResultAcceptance): UnifiedSummary | un
   return decision.decision === "accept" ? decision.summary : undefined;
 }
 
-function interpretTrx(trxPath: string | undefined, projectDir: string): TrxInterpretation {
+function interpretTrx(trxPath: string | undefined, projectDir: string, targetPath?: string): TrxInterpretation {
   if (!trxPath) {
     return { state: "absent" };
   }
@@ -80,7 +82,7 @@ function interpretTrx(trxPath: string | undefined, projectDir: string): TrxInter
   }
   const mtimeMs = fileStamp(trxPath);
   try {
-    const summary = parseTrx(fs.readFileSync(trxPath, "utf8"), { projectDir });
+    const summary = parseTrx(fs.readFileSync(trxPath, "utf8"), { projectDir, targetPath });
     if (summary.total > 0) {
       return { state: "ok", path: trxPath, mtimeMs, summary };
     }

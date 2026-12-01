@@ -60,6 +60,7 @@ import {
 } from "../core/runner/rerunDecision";
 import { FilterMappingConfig } from "../core/runner/filterMapping";
 import { readProjectSelectionFacts } from "../core/runner/selectionFacts";
+import { AdmittedPreparation } from "../core/project/projectSnapshot";
 import {
   resolveInvocationSelection,
   SelectionStrategy,
@@ -167,6 +168,8 @@ export interface RunRequest {
   priorExecutionId?: string;
   /** Wall clock of this invocation, taken before spawn. Not a service-wide field. */
   onRunStarted?: (startedAt: number) => void;
+  /** Admitted before spawn. Selection and reconciliation reuse it and do not evaluate again. */
+  admitted?: AdmittedPreparation;
 }
 
 export interface RunServiceResult {
@@ -395,6 +398,7 @@ export class RunService {
       workspaceRoot: vscode.workspace.workspaceFolders?.[0]?.uri.fsPath,
       executionId,
       signal: req.signal,
+      admitted: req.admitted,
       onOutput: req.onOutput,
       onStart: req.onStart,
       onProgress: req.onProgress,
@@ -457,6 +461,7 @@ export class RunService {
     const acceptance = loadRunResults(pending.req.projectDir, trxPath, {
       mode: "run",
       startedAt: pending.context.startedAt,
+      targetPath: pending.req.admitted?.targetPath,
     });
     const summary = acceptedSummary(acceptance);
     finishResultRead(timing);
@@ -472,6 +477,9 @@ export class RunService {
             mapping: pending.req.settings.filterMapping,
             canceled: false,
             sourceAtStart: pending.sourceAtStart,
+            ...(pending.req.admitted
+              ? { admitted: { facts: pending.req.admitted.facts, catalog: pending.req.admitted.catalog } }
+              : {}),
           })
         : undefined;
     const finished = this.observeFinish({
@@ -1036,7 +1044,7 @@ export class RunService {
       domains: req.domains ?? [],
       mapping: req.settings.filterMapping,
       runner: readTestRunner(req.projectDir, process.env),
-      facts: readProjectSelectionFacts(req.testTarget, req.projectDir),
+      facts: req.admitted?.facts ?? readProjectSelectionFacts(req.testTarget, req.projectDir),
       projectDir: req.projectDir,
     });
   }

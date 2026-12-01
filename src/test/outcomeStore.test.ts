@@ -1,6 +1,6 @@
 import * as assert from "assert";
 import { describe, it } from "node:test";
-import { StoreEvidence } from "../core/results/resultEvidence";
+import { restoredEvidence, StoreEvidence } from "../core/results/resultEvidence";
 import { OutcomeStore } from "../providers/outcomeStore";
 import { collectOutcomeKeysForTargets } from "../core/runner/runScope";
 import { DomainGroup } from "../core/gherkin/model";
@@ -177,6 +177,34 @@ describe("OutcomeStore", () => {
     assert.strictEqual(store.evidence(), undefined);
     assert.strictEqual(store.isEmpty(), true);
   });
+
+  it("binds restored evidence to the keys this token wrote and keeps a later write from inheriting it", () => {
+    const store = new OutcomeStore();
+    store.set("foreign", "passed");
+    const refused = store.beginExclusiveWrite();
+    store.set("painted", "failed");
+    store.setAttributionNote("painted", "insufficient:not-observed");
+    assert.strictEqual(store.commitExclusiveEvidence(refused, restoredEvidence(trxPublication), "live-run"), false);
+    assert.strictEqual(store.get("foreign"), "passed");
+    assert.strictEqual(store.get("painted"), "failed");
+    assert.strictEqual(store.evidence(), undefined);
+
+    store.clearAll();
+    const token = store.beginExclusiveWrite();
+    store.set("kept", "passed");
+    store.set("other", "skipped");
+    store.setAttributionNote("kept", "insufficient:not-observed");
+    assert.strictEqual(store.commitExclusiveEvidence(token, restoredEvidence(trxPublication), "live-run"), true);
+    assert.strictEqual(store.evidence()?.kind, "restored");
+    assert.strictEqual(store.paintedExecutionId(), undefined);
+    assert.strictEqual(store.getAttributionNote("kept"), "insufficient:not-observed");
+    assert.strictEqual(store.get("absent"), undefined);
+
+    store.set("later", "failed");
+    assert.strictEqual(store.evidence(), undefined);
+    assert.strictEqual(store.get("kept"), "passed");
+    assert.strictEqual(store.get("later"), "failed");
+  });
 });
 
 function authorityOf(evidence: StoreEvidence | undefined): string | undefined {
@@ -185,6 +213,13 @@ function authorityOf(evidence: StoreEvidence | undefined): string | undefined {
   }
   return evidence.publication.publication === "accepted" ? evidence.publication.authority : undefined;
 }
+
+const trxPublication = {
+  publication: "accepted" as const,
+  authority: "trx" as const,
+  source: "trx" as const,
+  reason: "trx-usable" as const,
+};
 
 const trxEvidence: StoreEvidence = {
   kind: "run",

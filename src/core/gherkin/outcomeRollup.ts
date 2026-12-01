@@ -6,21 +6,26 @@ export interface OutcomeRollup {
   passed: number;
   failed: number;
   skipped: number;
-  /** Scenarios/rows that received a mapped result. */
+  /**
+   * Painted leaves without a verified result.
+   * A missing field is zero. It is not an unknown observation.
+   */
+  unknown?: number;
+  /** Scenarios/rows that received a mapped result, including `unknown`. */
   withResults: number;
 }
 
 export function computeRollup(outcomes: Array<TestOutcome | undefined>): OutcomeRollup {
-  const rollup: OutcomeRollup = { passed: 0, failed: 0, skipped: 0, withResults: 0 };
+  const rollup: OutcomeRollup = { passed: 0, failed: 0, skipped: 0, unknown: 0, withResults: 0 };
   for (const outcome of outcomes) {
     if (!outcome) {
       continue;
     }
+    rollup.withResults++;
     if (outcome === "unknown") {
-      rollup.withResults++;
+      rollup.unknown = (rollup.unknown ?? 0) + 1;
       continue;
     }
-    rollup.withResults++;
     if (outcome === "passed") {
       rollup.passed++;
     } else if (outcome === "failed") {
@@ -32,9 +37,22 @@ export function computeRollup(outcomes: Array<TestOutcome | undefined>): Outcome
   return rollup;
 }
 
+function unknownCount(rollup: OutcomeRollup): number {
+  return rollup.unknown ?? 0;
+}
+
+function rollupCount(
+  locale: PilotLocale,
+  count: number,
+  one: "rollup.failedOne" | "rollup.passedOne" | "rollup.skippedOne" | "rollup.unverifiedOne",
+  many: "rollup.failed" | "rollup.passed" | "rollup.skipped" | "rollup.unverified",
+): string {
+  return count === 1 ? t(locale, one) : t(locale, many, { count });
+}
+
 /** Summary for tree descriptions, e.g. `2 failed · 17 passed`. Failures first. */
 export function formatRollupDescription(rollup: OutcomeRollup): string | undefined {
-  if (rollup.withResults === 0) {
+  if (rollup.withResults === 0 && unknownCount(rollup) === 0) {
     return undefined;
   }
   const parts: string[] = [];
@@ -47,19 +65,30 @@ export function formatRollupDescription(rollup: OutcomeRollup): string | undefin
   if (rollup.skipped > 0) {
     parts.push(`${rollup.skipped} skipped`);
   }
+  const unknown = unknownCount(rollup);
+  if (unknown > 0) {
+    parts.push(`${unknown} unverified`);
+  }
   return parts.length > 0 ? parts.join(" · ") : undefined;
 }
 
-/** Fail-first severity for API, descriptions, and roll-up text. */
-export function rollupSeverity(
-  rollup: OutcomeRollup,
-): "failed" | "passed" | "skipped" | undefined {
+export type RollupSeverity = "failed" | "unverified" | "passed" | "skipped";
+
+/** Failures win. Unverified blocks a complete pass or a complete skip. */
+export function rollupSeverity(rollup: OutcomeRollup): RollupSeverity | undefined {
   const classified = classifiedCount(rollup);
-  if (classified === 0) {
+  const unknown = unknownCount(rollup);
+  if (classified === 0 && unknown === 0) {
     return undefined;
   }
   if (rollup.failed > 0) {
     return "failed";
+  }
+  if (unknown > 0) {
+    return "unverified";
+  }
+  if (classified === 0) {
+    return undefined;
   }
   if (rollup.passed === classified) {
     return "passed";
@@ -75,7 +104,7 @@ export const WATCH_MIN_CLASSIFIED = 10;
 export const WATCH_MAX_FAILED = 2;
 export const WATCH_MAX_FAIL_RATE = 0.1;
 
-export type ContainerHealth = "watch" | "failed" | "passed" | "skipped";
+export type ContainerHealth = "watch" | "failed" | "unverified" | "passed" | "skipped";
 
 function classifiedCount(rollup: OutcomeRollup): number {
   return rollup.passed + rollup.failed + rollup.skipped;
@@ -96,22 +125,44 @@ function isWatchRollup(rollup: OutcomeRollup, classified: number): boolean {
  */
 export function containerHealth(rollup: OutcomeRollup): ContainerHealth | undefined {
   const classified = classifiedCount(rollup);
-  if (classified === 0) {
+  const unknown = unknownCount(rollup);
+  if (classified === 0 && unknown === 0) {
     return undefined;
   }
-  if (isWatchRollup(rollup, classified)) {
+  if (classified > 0 && isWatchRollup(rollup, classified)) {
     return "watch";
   }
   if (rollup.failed > 0) {
     return "failed";
   }
-  if (rollup.passed === classified) {
+  if (unknown > 0) {
+    return "unverified";
+  }
+  if (classified > 0 && rollup.passed === classified) {
     return "passed";
   }
   if (rollup.skipped > 0) {
     return "skipped";
   }
   return undefined;
+}
+
+/** Testing-icon color for a container. Unverified and empty stay uncolored. */
+export function containerTestingColor(
+  health: ContainerHealth | undefined,
+): "warning" | "failed" | "passed" | "skipped" | undefined {
+  switch (health) {
+    case "watch":
+      return "warning";
+    case "failed":
+      return "failed";
+    case "passed":
+      return "passed";
+    case "skipped":
+      return "skipped";
+    default:
+      return undefined;
+  }
 }
 
 export function prependRollup(baseDescription: string, rollup: OutcomeRollup): string {
@@ -127,19 +178,23 @@ export function formatRollupDescriptionLocalized(
   rollup: OutcomeRollup,
   locale: PilotLocale,
 ): string | undefined {
-  if (rollup.withResults === 0) {
+  if (rollup.withResults === 0 && unknownCount(rollup) === 0) {
     return undefined;
   }
   const sep = t(locale, "rollup.separator");
   const parts: string[] = [];
   if (rollup.failed > 0) {
-    parts.push(t(locale, "rollup.failed", { count: rollup.failed }));
+    parts.push(rollupCount(locale, rollup.failed, "rollup.failedOne", "rollup.failed"));
   }
   if (rollup.passed > 0) {
-    parts.push(t(locale, "rollup.passed", { count: rollup.passed }));
+    parts.push(rollupCount(locale, rollup.passed, "rollup.passedOne", "rollup.passed"));
   }
   if (rollup.skipped > 0) {
-    parts.push(t(locale, "rollup.skipped", { count: rollup.skipped }));
+    parts.push(rollupCount(locale, rollup.skipped, "rollup.skippedOne", "rollup.skipped"));
+  }
+  const unknown = unknownCount(rollup);
+  if (unknown > 0) {
+    parts.push(rollupCount(locale, unknown, "rollup.unverifiedOne", "rollup.unverified"));
   }
   return parts.length > 0 ? parts.join(sep) : undefined;
 }

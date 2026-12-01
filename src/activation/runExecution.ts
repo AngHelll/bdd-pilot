@@ -19,7 +19,10 @@ import {
   DeclaredSelectionGate,
   reviewDeclaredSelectionGate,
 } from "../core/runner/declaredRowSelection";
-import { readProjectSelectionFacts } from "../core/runner/selectionFacts";
+import { acquireProjectKnowledge, AcquireProjectKnowledgeInput } from "../core/runner/acquireProjectKnowledge";
+import { acquisitionBlocksSpawn, AdmittedPreparation } from "../core/project/projectSnapshot";
+import { freezeCatalog } from "../core/results/frozenCatalog";
+import { resolveEffectiveRunFlags } from "../core/runner/stageRunFlags";
 import { readTestRunner } from "../core/runner/testRunner";
 import { readSourceRevision } from "../core/results/rowIdentity";
 import { RunTarget } from "../core/runner/runTarget";
@@ -98,6 +101,8 @@ export interface RunExecutionDeps {
   resumeOutputWatch: () => void;
   noteExecutionEntered: () => void;
   noteBuildContended: () => void;
+  /** Test seam. Production evaluates once with the configured dotnet. */
+  acquireKnowledge?: (input: AcquireProjectKnowledgeInput) => Promise<import("../core/project/projectSnapshot").ProjectSnapshot>;
 }
 
 export function createRunExecutor(deps: RunExecutionDeps) {
@@ -388,6 +393,47 @@ export function createRunExecutor(deps: RunExecutionDeps) {
       executionSettings = { ...settings, runNoBuild: false };
     }
 
+    if (stopIfCanceledBeforeStart()) {
+      releaseRunLock();
+      return;
+    }
+
+    const effectiveFlags = resolveEffectiveRunFlags({
+      stage: currentStage,
+      runConfiguration: executionSettings.runConfiguration,
+      runSettingsPath: executionSettings.runSettingsPath,
+      byStage: executionSettings.runByStage ?? {},
+    });
+    const acquire = deps.acquireKnowledge ?? acquireProjectKnowledge;
+    const knowledge = await acquire({
+      dotnetPath: executionSettings.dotnetPath,
+      testTarget: project.testTarget,
+      projectDir: project.projectDir,
+      configuration: effectiveFlags.runConfiguration,
+      trusted: vscode.workspace.isTrusted !== false,
+      signal: controller.signal,
+    });
+    if (acquisitionBlocksSpawn(knowledge, controller.signal.aborted)) {
+      if (!opts?.debug) {
+        writeRunTerminal(`\n${formatRunCanceledLine({ forced: false })}\n`);
+      }
+      releaseRunLock();
+      return;
+    }
+    const admitted: AdmittedPreparation = {
+      facts: knowledge.facts,
+      catalog: freezeCatalog(
+        deps.treeProvider.getDomains(),
+        knowledge.facts,
+        project.projectDir,
+        executionSettings.filterMapping,
+      ),
+      ...(knowledge.targetPath.origin === "evaluated" && knowledge.targetPath.value
+        ? { targetPath: knowledge.targetPath.value }
+        : {}),
+      evaluation: knowledge.evaluation,
+    };
+
     if (opts?.declaredSelection) {
       const liveProject = deps.getProjectContext();
       const liveSettings = readSettings();
@@ -398,7 +444,7 @@ export function createRunExecutor(deps: RunExecutionDeps) {
         testTarget: liveProject?.testTarget ?? "",
         runner: readTestRunner(liveProject?.projectDir ?? "", process.env),
         mapping: liveSettings.filterMapping,
-        facts: readProjectSelectionFacts(liveProject?.testTarget, liveProject?.projectDir ?? ""),
+        facts: admitted.facts,
         feature: located?.feature,
         scenario: located?.scenario,
       });
@@ -600,6 +646,7 @@ export function createRunExecutor(deps: RunExecutionDeps) {
             domains: deps.treeProvider.getDomains(),
             analyzeOptions: readAnalyzeOptions(runLocale),
             priorExecutionId: opts?.priorExecutionId,
+            admitted,
             onProgress,
             onOutput: writeRunStream,
           });

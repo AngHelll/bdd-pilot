@@ -62,7 +62,7 @@ describe("declared theory knowledge", () => {
     const missingText = formatDeclaredOutlineMarkdown(missing.outline, censusDeclaredOutline(missing.outline), "en");
     const emptyText = formatDeclaredOutlineMarkdown(empty.outline, censusDeclaredOutline(empty.outline), "en");
     assert.match(missingText, /does not declare Examples/);
-    assert.match(emptyText, /1 blocks, 0 rows/);
+    assert.match(emptyText, /1 block, 0 rows/);
     assert.ok(!emptyText.includes("does not declare Examples"));
   });
 

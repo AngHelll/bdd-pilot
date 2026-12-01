@@ -1,6 +1,7 @@
 import { PilotLocale, t } from "../i18n";
 import { formatDurationTooltip } from "../results/durationFormat";
-import { escapeTooltipText, limitTooltipMarkdown } from "./theoryKnowledge";
+import { escapeTooltipText } from "./theoryKnowledge";
+import { composeTooltip, TooltipSection } from "./tooltipComposition";
 
 /** How tags appear in the tree view description (muted text to the right of the label). */
 export type TagDisplayMode = "hidden" | "count" | "compact" | "full";
@@ -103,6 +104,18 @@ export interface ScenarioTooltipParts {
   historicalMarkdown?: string;
   /** Preformatted declared-theory section. Already escaped. */
   declaredMarkdown?: string;
+  /** Cells of this Examples row. They belong to the identity, ahead of the census. */
+  rowCellsMarkdown?: string;
+  /** Structured unverified diagnostic. Shown inert, in the limitation section. */
+  attributionNote?: string;
+  /** Executable leaf with no painted outcome. Structural containers leave this unset. */
+  showNotRun?: boolean;
+  /** Short incomplete-table warning. Loss details stay in the census. */
+  incompleteTable?: boolean;
+  /** Localized restored-evidence line. Only when a painted result is shown. */
+  restoredLabel?: string;
+  /** Native Precision level line. Counted inside the tooltip budget. */
+  levelLine?: string;
 }
 
 /**
@@ -116,60 +129,82 @@ export function treeLeafNavigationLine(scenarioLine: number, exampleLine?: numbe
 
 /** Multi-line tooltip content (Markdown). Full tag lists live here, not in the label. */
 export function buildScenarioTooltipMarkdown(parts: ScenarioTooltipParts, locale: PilotLocale): string {
-  const lines: string[] = [`**${escapeTooltipText(parts.scenarioName)}**`, ""];
-
+  const identity: string[] = [];
+  if (parts.levelLine) {
+    identity.push(parts.levelLine);
+  }
+  identity.push(`**${escapeTooltipText(parts.scenarioName)}**`);
   if (parts.isOutline) {
-    lines.push("_Scenario Outline_", "");
-    if (parts.exampleCount !== undefined && parts.exampleCount > 0) {
-      lines.push(`${parts.exampleCount} example row${parts.exampleCount === 1 ? "" : "s"}`, "");
+    identity.push(t(locale, "tooltip.scenarioOutline"));
+    if (!parts.exampleRowLabel && parts.exampleCount !== undefined && parts.exampleCount > 0) {
+      identity.push(countLine(locale, parts.exampleCount, "tooltip.exampleRowOne", "tooltip.exampleRows"));
     }
   }
-
-  lines.push(`Feature: ${escapeTooltipText(parts.featureName)}`);
-  lines.push(`File: \`${escapeTooltipText(parts.fileName)}\` · line ${parts.line}`);
-
+  identity.push(t(locale, "tooltip.featureLine", { name: escapeTooltipText(parts.featureName) }));
+  identity.push(t(locale, "tooltip.fileLine", {
+    file: escapeTooltipText(parts.fileName),
+    line: parts.line,
+  }));
   if (parts.featureTags.length > 0) {
-    lines.push("", `Feature tags: ${formatTagsMarkdown(parts.featureTags)}`);
+    identity.push(t(locale, "tooltip.featureTags", { tags: formatTagsMarkdown(parts.featureTags) }));
   }
   if (parts.scenarioTags.length > 0) {
-    lines.push("", `Scenario tags: ${formatTagsMarkdown(parts.scenarioTags)}`);
+    identity.push(t(locale, "tooltip.scenarioTags", { tags: formatTagsMarkdown(parts.scenarioTags) }));
   }
   if (parts.exampleTags && parts.exampleTags.length > 0) {
-    lines.push("", `Example tags: ${formatTagsMarkdown(parts.exampleTags)}`);
+    identity.push(t(locale, "tooltip.exampleTags", { tags: formatTagsMarkdown(parts.exampleTags) }));
   }
-
   if (parts.exampleRowLabel) {
-    lines.push("", `Example row: \`${escapeTooltipText(parts.exampleRowLabel)}\``);
+    identity.push(t(locale, "tooltip.exampleRow", { label: escapeTooltipText(parts.exampleRowLabel) }));
+  }
+  identity.push(...tooltipLines(parts.rowCellsMarkdown));
+
+  const painted: string[] = [];
+  if (parts.rollupSummary) {
+    painted.push(t(locale, "tooltip.paintedResults", { summary: parts.rollupSummary }));
+  }
+  if (parts.outcomeLabel) {
+    painted.push(t(locale, "tooltip.paintedResult", { outcome: parts.outcomeLabel }));
+  } else if (parts.showNotRun && !parts.rollupSummary) {
+    painted.push(t(locale, "tree.leafPending"));
+  }
+  const hasPaintedState = painted.length > 0;
+  if (parts.durationMs !== undefined && hasPaintedState) {
+    painted.push(formatDurationTooltip(parts.durationMs, locale));
   }
 
-  if (parts.historicalMarkdown) {
-    lines.push("", parts.historicalMarkdown);
+  const limitation: string[] = [];
+  if (parts.incompleteTable) {
+    limitation.push(t(locale, "tooltip.incomplete"));
+  }
+  if (parts.attributionNote) {
+    limitation.push(t(locale, "tree.notVerified"));
+    limitation.push(`\`${escapeTooltipText(parts.attributionNote)}\``);
+  }
+  if (parts.restoredLabel && hasPaintedState && !parts.showNotRun) {
+    limitation.push(parts.restoredLabel);
+  }
+  if (parts.skipReasonLabel) {
+    limitation.push(t(locale, "tooltip.skipReasonLine", { reason: parts.skipReasonLabel }));
+  }
+  if (parts.errorSnippet) {
+    limitation.push(t(locale, "tooltip.errorLine", { snippet: escapeTooltipText(parts.errorSnippet) }));
   }
 
-  if (parts.declaredMarkdown) {
-    lines.push("", parts.declaredMarkdown);
-  }
-
-  if (parts.outcomeLabel || parts.durationMs !== undefined || parts.rollupSummary || parts.errorSnippet) {
-    lines.push("");
-    if (parts.rollupSummary) {
-      lines.push(`Results: ${parts.rollupSummary}`);
-    }
-    if (parts.outcomeLabel) {
-      lines.push(`Last run: **${parts.outcomeLabel}**`);
-    }
-    if (parts.errorSnippet) {
-      lines.push("", t(locale, "tooltip.errorLine", { snippet: parts.errorSnippet }));
-    }
-    if (parts.skipReasonLabel) {
-      lines.push(t(locale, "tooltip.skipReasonLine", { reason: parts.skipReasonLabel }));
-    }
-    if (parts.durationMs !== undefined) {
-      lines.push(formatDurationTooltip(parts.durationMs));
-    }
-  }
-
-  return limitTooltipMarkdown(lines.join("\n"), t(locale, "tooltip.truncated"));
+  return composeTooltip(
+    [
+      { id: "identity", lines: identity, protectedLines: parts.levelLine ? 2 : 1 },
+      { id: "painted", lines: painted, protectedLines: hasPaintedState ? 1 : 0 },
+      {
+        id: "limitation",
+        lines: limitation,
+        protectedLines: (parts.incompleteTable ? 1 : 0) + (parts.attributionNote ? 2 : 0),
+      },
+      { id: "history", lines: tooltipLines(parts.historicalMarkdown) },
+      { id: "declared", lines: tooltipLines(parts.declaredMarkdown) },
+    ],
+    t(locale, "tooltip.budgetTruncated"),
+  );
 }
 
 export function buildDomainTooltipMarkdown(
@@ -177,17 +212,19 @@ export function buildDomainTooltipMarkdown(
   featureCount: number,
   scenarioCount: number,
   rollupSummary?: string,
+  locale: PilotLocale = "en",
+  restoredLabel?: string,
 ): string {
-  const lines = [
+  return composeStructuralTooltip(
     `**${escapeTooltipText(domainName)}**`,
-    "",
-    featureCount === 1 ? "1 feature" : `${featureCount} features`,
-    scenarioCount === 1 ? "1 scenario" : `${scenarioCount} scenarios`,
-  ];
-  if (rollupSummary) {
-    lines.push("", `Last run: ${rollupSummary}`);
-  }
-  return lines.join("\n");
+    [
+      countLine(locale, featureCount, "tooltip.featureOne", "tooltip.features"),
+      countLine(locale, scenarioCount, "tooltip.scenarioOne", "tooltip.scenarios"),
+    ],
+    rollupSummary,
+    restoredLabel,
+    locale,
+  );
 }
 
 export function buildFeatureTooltipMarkdown(
@@ -196,18 +233,67 @@ export function buildFeatureTooltipMarkdown(
   scenarioCount: number,
   tags: readonly string[],
   rollupSummary?: string,
+  locale: PilotLocale = "en",
+  restoredLabel?: string,
 ): string {
-  const lines = [
+  const identity = [
     `**${escapeTooltipText(featureName)}**`,
-    "",
-    `File: \`${escapeTooltipText(fileName)}\``,
-    scenarioCount === 1 ? "1 scenario" : `${scenarioCount} scenarios`,
+    t(locale, "tooltip.fileOnly", { file: escapeTooltipText(fileName) }),
+    countLine(locale, scenarioCount, "tooltip.scenarioOne", "tooltip.scenarios"),
   ];
-  if (rollupSummary) {
-    lines.push("", `Last run: ${rollupSummary}`);
-  }
   if (tags.length > 0) {
-    lines.push("", `Tags: ${formatTagsMarkdown(tags)}`);
+    identity.push(t(locale, "tooltip.tags", { tags: formatTagsMarkdown(tags) }));
   }
-  return lines.join("\n");
+  return composeStructuralTooltip(identity[0], identity.slice(1), rollupSummary, restoredLabel, locale);
+}
+
+export function buildTagTooltipMarkdown(
+  tag: string,
+  scenarioCount: number,
+  rollupSummary: string | undefined,
+  locale: PilotLocale,
+  restoredLabel?: string,
+): string {
+  return composeStructuralTooltip(
+    `**@${escapeTooltipText(tag)}**`,
+    [countLine(locale, scenarioCount, "tooltip.scenarioOne", "tooltip.scenarios")],
+    rollupSummary,
+    restoredLabel,
+    locale,
+  );
+}
+
+function composeStructuralTooltip(
+  title: string,
+  context: readonly string[],
+  rollupSummary: string | undefined,
+  restoredLabel: string | undefined,
+  locale: PilotLocale,
+): string {
+  const painted = rollupSummary
+    ? [t(locale, "tooltip.paintedResults", { summary: rollupSummary })]
+    : [];
+  const limitation = restoredLabel && rollupSummary ? [restoredLabel] : [];
+  const sections: TooltipSection[] = [
+    { id: "identity", lines: [title, ...context], protectedLines: 1 },
+    { id: "painted", lines: painted, protectedLines: painted.length > 0 ? 1 : 0 },
+    { id: "limitation", lines: limitation },
+  ];
+  return composeTooltip(sections, t(locale, "tooltip.budgetTruncated"));
+}
+
+function countLine(
+  locale: PilotLocale,
+  count: number,
+  one: "tooltip.exampleRowOne" | "tooltip.featureOne" | "tooltip.scenarioOne",
+  many: "tooltip.exampleRows" | "tooltip.features" | "tooltip.scenarios",
+): string {
+  return count === 1 ? t(locale, one) : t(locale, many, { count });
+}
+
+function tooltipLines(markdown: string | undefined): string[] {
+  if (!markdown) {
+    return [];
+  }
+  return markdown.split("\n").filter((line) => line.trim().length > 0);
 }

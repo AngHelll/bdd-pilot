@@ -19,6 +19,8 @@ import {
   type RunOwnershipState,
 } from "../core/runner/runOwnership";
 import type { LocaleService } from "../providers/localeService";
+import type { AcquireProjectKnowledgeInput } from "../core/runner/acquireProjectKnowledge";
+import type { ProjectSnapshot } from "../core/project/projectSnapshot";
 import type { RunRequest, RunService, RunServiceResult } from "../providers/runService";
 import type { ProjectContext } from "../providers/testController";
 import type { TestTreeProvider } from "../providers/testTreeProvider";
@@ -84,6 +86,7 @@ interface Harness {
 function createHarness(options?: {
   domains?: DomainGroup[];
   onClearResults?: (state: RunOwnershipState) => void;
+  acquireKnowledge?: (input: AcquireProjectKnowledgeInput) => Promise<ProjectSnapshot>;
 }): Harness {
   const feature = featureIn(tempDir);
   const domains: DomainGroup[] = options?.domains ?? [{ name: "Orders", features: [feature] }];
@@ -153,6 +156,7 @@ function createHarness(options?: {
     resumeOutputWatch: () => undefined,
     noteExecutionEntered: note("noteExecutionEntered"),
     noteBuildContended: () => undefined,
+    ...(options?.acquireKnowledge ? { acquireKnowledge: options.acquireKnowledge } : {}),
   };
   const executeRun = createRunExecutor(deps);
   harness.run = (target = { kind: "scenario", feature, scenario }) => executeRun(target);
@@ -192,6 +196,48 @@ describe("createRunExecutor — run ownership (Hardening 002/003)", { concurrenc
     mock.timers.reset();
     resetTraceState();
     fs.rmSync(tempDir, { recursive: true, force: true });
+  });
+
+  describe("project acquisition", () => {
+    it("a cancel during acquisition does not spawn dotnet and releases the lock", async () => {
+      const gate = deferred<void>();
+      let calls = 0;
+      const h = createHarness({
+        acquireKnowledge: (input) => {
+          calls += 1;
+          return gate.promise.then(() => ({
+            evaluation: input.signal.aborted ? "skipped" : "failed",
+            failure: input.signal.aborted ? "canceled" : "failed",
+            rootNamespace: { origin: "unknown" },
+            assemblyName: { origin: "unknown" },
+            targetPath: { origin: "unknown" },
+            targetFramework: { origin: "unknown" },
+            targetFrameworks: { origin: "unknown" },
+            projectDirFact: { origin: "unknown" },
+            frameworkIndeterminate: false,
+            generator: {
+              references: [],
+              reqnrollReferences: [],
+              referenceObserved: false,
+              contradictory: false,
+              pluginsImported: false,
+              pluginDisposition: "not-imported",
+            },
+            facts: { generatorHint: "unverified", customConfig: false },
+            trace: input.signal.aborted ? [] : ["evaluation-failed"],
+          }));
+        },
+      });
+      const done = h.run();
+      await flushPromises();
+      assert.strictEqual(calls, 1);
+      abortOwnedRun(h.state);
+      gate.resolve();
+      await done;
+      assert.strictEqual(h.executions.length, 0);
+      assert.strictEqual(h.state.activeRun, undefined);
+      assert.ok(host.terminalText.join("").includes("canceled"));
+    });
   });
 
   describe("V3 pre-start cancellation", () => {

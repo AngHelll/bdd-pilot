@@ -42,6 +42,20 @@ describe("treeContainerLabels", () => {
     assert.strictEqual(shouldTintContainerIcon("detailed", passedRollup), true);
   });
 
+  it("keeps an unverified container untinted and silent in compact mode", () => {
+    const unverified = { passed: 3, failed: 0, skipped: 0, unknown: 1, withResults: 4 };
+    assert.strictEqual(shouldTintContainerIcon("compact", unverified), false);
+    assert.strictEqual(shouldTintContainerIcon("detailed", unverified), false);
+    assert.strictEqual(buildContainerDescription("compact", unverified, structural, "en"), structural);
+    assert.strictEqual(
+      buildContainerDescription("detailed", unverified, structural, "en"),
+      `3 passed · 1 unverified · ${structural}`,
+    );
+    const failedAndUnverified = { passed: 1, failed: 2, skipped: 0, unknown: 1, withResults: 4 };
+    assert.strictEqual(shouldTintContainerIcon("compact", failedAndUnverified), true);
+    assert.ok(buildContainerDescription("compact", failedAndUnverified, structural, "en").startsWith("2 failed"));
+  });
+
   it("buildOutlineParentDescription compact shows row count", () => {
     assert.strictEqual(
       buildOutlineParentDescription("compact", passedRollup, 2, "en"),

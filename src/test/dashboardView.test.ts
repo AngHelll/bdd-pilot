@@ -277,7 +277,7 @@ describe("dashboardView", () => {
     assert.ok(latestAt >= 0 && historyAt > latestAt);
     assert.match(built.header, /class="pass">1</);
     assert.match(built.header, /class="skip">2</);
-    assert.match(built.header, /Restored from TestResults \(not a new test run\)/);
+    assert.match(built.header, /Restored from previously accepted TRX evidence \(not a new run\)/);
     assert.doesNotMatch(built.header, /Last run duration/);
     assert.match(built.header, /History · 2 runs · 22 passed · 1 failed/);
     assert.doesNotMatch(built.rail, /class="card last-known"/);

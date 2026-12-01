@@ -12,6 +12,7 @@ import {
 } from "../results/observedTiming";
 import { ResultAcceptance } from "../results/resultAcceptance";
 import { captureSourceRevision, reconcileLoadedRun } from "../results/reconcileExecution";
+import { AdmittedPreparation } from "../project/projectSnapshot";
 import { ReconciliationReport } from "../results/reconciliation";
 import { ScenarioRunRecord } from "../results/runHistory";
 import { sanitize } from "../../security/sanitizer";
@@ -125,6 +126,8 @@ export interface ExecuteTestRunInput {
   runDotnetTest?: RunDotnetTestFn;
   /** Invocation bag. Created here when the caller did not pass one. */
   timing?: InvocationTiming;
+  /** Facts and catalog admitted before this spawn. Reconciliation does not replace them. */
+  admitted?: AdmittedPreparation;
 }
 
 export interface ExecuteTestRunResult {
@@ -227,7 +230,12 @@ export async function executeTestRun(input: ExecuteTestRunInput): Promise<Execut
   beginResultRead(timing);
   const acceptance = withResultContext(
     { operationId: operationIdFrom(input.signal), runStartedAt: startedAt },
-    () => loadRunResults(input.projectDir, result.trxPath, { mode: "run", startedAt }),
+    () =>
+      loadRunResults(input.projectDir, result.trxPath, {
+        mode: "run",
+        startedAt,
+        targetPath: input.admitted?.targetPath,
+      }),
   );
   const summary = acceptedSummary(acceptance);
   const matchStarted = isTraceEnabled() ? performance.now() : 0;
@@ -242,6 +250,9 @@ export async function executeTestRun(input: ExecuteTestRunInput): Promise<Execut
         mapping: input.settings.filterMapping,
         canceled: result.canceled,
         sourceAtStart,
+        ...(input.admitted
+          ? { admitted: { facts: input.admitted.facts, catalog: input.admitted.catalog } }
+          : {}),
       })
     : undefined;
   const matchedScenarios = reconciled?.scenarios ?? [];

@@ -2,6 +2,7 @@ import * as assert from "assert";
 import { describe, it } from "node:test";
 import { formatOutcomeForTooltip } from "../core/results/outcomeFeedback";
 import {
+  buildDomainTooltipMarkdown,
   buildFeatureDescription,
   buildScenarioDescription,
   buildScenarioTooltipMarkdown,
@@ -65,7 +66,7 @@ describe("treeLabels", () => {
     );
     assert.match(md, /Retrieve all internal funds/);
     assert.match(md, /`@WM-5874`/);
-    assert.match(md, /Last run: \*\*failed\*\*/);
+    assert.match(md, /Result: failed/);
   });
 
   it("tooltip shows Examples tags on the row and not as scenario tags", () => {
@@ -85,5 +86,103 @@ describe("treeLabels", () => {
     );
     assert.match(md, /Example tags: `@smoke`/);
     assert.ok(!md.includes("Scenario tags"));
+  });
+
+  it("adds the unverified phrase and the stored code without moving the result lines", () => {
+    const md = buildScenarioTooltipMarkdown(
+      {
+        scenarioName: "Pay",
+        featureName: "Checkout",
+        fileName: "Pay.feature",
+        line: 4,
+        featureTags: [],
+        scenarioTags: [],
+        isOutline: false,
+        outcomeLabel: "unknown result",
+        attributionNote: "insufficient:not-observed",
+      },
+      "en",
+    );
+    const resultAt = md.indexOf("Result: unknown result");
+    const phraseAt = md.indexOf("Not verified");
+    assert.ok(resultAt >= 0 && phraseAt > resultAt);
+    assert.match(md, /`insufficient:not-observed`/);
+  });
+
+  it("orders identity, painted state, limitation, history, and census", () => {
+    const md = buildScenarioTooltipMarkdown(
+      {
+        scenarioName: "Add two numbers",
+        featureName: "Smoke",
+        fileName: "Smoke.feature",
+        line: 10,
+        featureTags: [],
+        scenarioTags: [],
+        isOutline: true,
+        exampleCount: 2,
+        outcomeLabel: "passed",
+        attributionNote: "insufficient:not-observed",
+        historicalMarkdown: "Historical evidence\nDeclared rows: 2",
+        declaredMarkdown: "1 block, 2 rows",
+      },
+      "en",
+    );
+    const nameAt = md.indexOf("**Add two numbers**");
+    const resultAt = md.indexOf("Result: passed");
+    const limitAt = md.indexOf("Not verified");
+    const historyAt = md.indexOf("Historical evidence");
+    const censusAt = md.indexOf("1 block, 2 rows");
+    assert.ok(nameAt >= 0 && nameAt < resultAt && resultAt < limitAt && limitAt < historyAt && historyAt < censusAt);
+    assert.doesNotMatch(md, /Last run:/);
+  });
+
+  it("keeps a Gherkin name that looks like English chrome and localizes the structure", () => {
+    const md = buildScenarioTooltipMarkdown(
+      {
+        scenarioName: "Feature: Pay",
+        featureName: "Checkout",
+        fileName: "Pay.feature",
+        line: 4,
+        featureTags: [],
+        scenarioTags: [],
+        isOutline: true,
+        exampleCount: 1,
+        outcomeLabel: "fallido",
+        showNotRun: false,
+      },
+      "es",
+    );
+    assert.match(md, /\*\*Feature: Pay\*\*/);
+    assert.match(md, /Funcionalidad: Checkout/);
+    assert.match(md, /Resultado: fallido/);
+    assert.match(md, /Esquema del escenario/);
+    assert.match(md, /1 fila de ejemplo/);
+    assert.doesNotMatch(md, /Last run:/);
+    assert.doesNotMatch(md, /Scenario Outline/);
+    assert.doesNotMatch(md, /example row/i);
+  });
+
+  it("says not run for an executable leaf and omits that section when no result applies", () => {
+    const pending = buildScenarioTooltipMarkdown(
+      {
+        scenarioName: "System is ready",
+        featureName: "Smoke",
+        fileName: "Smoke.feature",
+        line: 6,
+        featureTags: [],
+        scenarioTags: [],
+        isOutline: false,
+        showNotRun: true,
+      },
+      "en",
+    );
+    assert.match(pending, /not run/);
+    assert.doesNotMatch(pending, /Result:/);
+
+    const structural = buildDomainTooltipMarkdown("General", 1, 2, undefined, "es");
+    assert.match(structural, /1 feature/);
+    assert.match(structural, /2 escenarios/);
+    assert.doesNotMatch(structural, /sin ejecutar/);
+    assert.doesNotMatch(structural, /Last run/);
   });
 });

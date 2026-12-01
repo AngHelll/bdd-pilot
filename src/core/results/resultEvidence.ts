@@ -1,5 +1,6 @@
 import { PilotLocale, t } from "../i18n";
 import { ResultAcceptance } from "./resultAcceptance";
+import { RunHistoryEntry } from "./runHistory";
 
 /**
  * Valid publication only. Impossible pairs (merged + cucumber, trx + cucumber-during-run)
@@ -46,9 +47,12 @@ export interface EvidenceFieldSource {
   publication?: unknown;
   authority?: unknown;
   source?: unknown;
-  /** In-memory publication arm. */
+  /**
+   * Approximation reason on a history entry, or the acceptance reason on a PublicationRecord.
+   * An approximation value is never acceptance.
+   */
   reason?: unknown;
-  /** Persisted history field. Same values as `reason`. */
+  /** Persisted acceptance reason. It wins when both fields are present. */
   acceptanceReason?: unknown;
   authorityPath?: unknown;
 }
@@ -87,6 +91,26 @@ export function buildPublication(input: {
   return undefined;
 }
 
+type AcceptanceReason = "trx-usable" | "cucumber-during-run";
+
+function isAcceptanceReason(value: unknown): value is AcceptanceReason {
+  return value === "trx-usable" || value === "cucumber-during-run";
+}
+
+/**
+ * Acceptance wins over an approximation reason on the same object.
+ * `reason` counts only when it is itself an acceptance reason, as on a PublicationRecord.
+ */
+function readAcceptanceReason(fields: EvidenceFieldSource): AcceptanceReason | undefined {
+  if (isAcceptanceReason(fields.acceptanceReason)) {
+    return fields.acceptanceReason;
+  }
+  if (isAcceptanceReason(fields.reason)) {
+    return fields.reason;
+  }
+  return undefined;
+}
+
 /** Reads persisted or external fields. Incomplete or contradictory input is dropped. */
 export function publicationFromFields(fields: EvidenceFieldSource): PublicationRecord | undefined {
   if (fields.publication === "partial-live") {
@@ -98,7 +122,7 @@ export function publicationFromFields(fields: EvidenceFieldSource): PublicationR
   const authorityPath = typeof fields.authorityPath === "string" && fields.authorityPath.length > 0
     ? fields.authorityPath
     : undefined;
-  const reason = fields.reason ?? fields.acceptanceReason;
+  const reason = readAcceptanceReason(fields);
   if (
     fields.authority === "trx" &&
     reason === "trx-usable" &&
@@ -294,6 +318,27 @@ export function storeEvidenceFromPublication(
 
 export function restoredEvidence(publication: TrxPublication): StoreEvidence {
   return { kind: "restored", publication };
+}
+
+/**
+ * Whether a rehydrate paint may bind `restoredEvidence`.
+ * It does not read the TRX and does not decide which leaves were compatible.
+ */
+export function planRestoredCommit(
+  entry: Pick<RunHistoryEntry, "attribution" | "reconciliation"> & EvidenceFieldSource,
+  paintLabel: string,
+): TrxPublication | undefined {
+  if (paintLabel !== "reconciliation-v1" || entry.attribution !== "reconciliation-v1") {
+    return undefined;
+  }
+  if (entry.reconciliation?.sourceReview !== "unchanged") {
+    return undefined;
+  }
+  const parsed = publicationFromFields(entry);
+  if (!parsed || parsed.publication !== "accepted" || parsed.authority !== "trx") {
+    return undefined;
+  }
+  return parsed;
 }
 
 function optionalPath(authorityPath: string | undefined): { authorityPath?: string } {

@@ -36,8 +36,9 @@ export function buildContainerDescription(
 }
 
 export function shouldTintContainerIcon(mode: TreeDisplayMode, rollup: OutcomeRollup): boolean {
+  const severity = rollupSeverity(rollup);
   if (mode === "detailed") {
-    return rollupSeverity(rollup) !== undefined;
+    return severity === "failed" || severity === "passed" || severity === "skipped";
   }
   return rollup.failed > 0;
 }

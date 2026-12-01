@@ -1,4 +1,7 @@
 import * as assert from "assert";
+import * as fs from "fs";
+import * as os from "os";
+import * as path from "path";
 import { describe, it } from "node:test";
 import { DomainGroup, FeatureInfo, OutlineExample, ScenarioInfo } from "../core/gherkin/model";
 import { freezeCatalog } from "../core/results/frozenCatalog";
@@ -86,22 +89,28 @@ describe("reconciliation", () => {
   });
 
   it("joins a TRX method and discards the DLL path", () => {
-    const xml = `<?xml version="1.0"?>
-      <TestRun>
-        <Results>
-          <UnitTestResult testId="id-1" testName="System is ready" outcome="Passed" />
-        </Results>
-        <TestDefinitions>
-          <UnitTest id="id-1">
-            <TestMethod className="${readyClass}" name="SystemIsReady" codeBase="${projectDir}/bin/Smoke.dll" />
-          </UnitTest>
-        </TestDefinitions>
-      </TestRun>`;
-    const parsed = parseTrx(xml, { projectDir });
-    assert.strictEqual(parsed.results[0].compiled?.className, readyClass);
-    assert.strictEqual(parsed.results[0].compiled?.method, "SystemIsReady");
-    assert.strictEqual(parsed.results[0].compiled?.assemblyInProject, true);
-    assert.strictEqual(JSON.stringify(parsed).includes("Smoke.dll"), false);
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "bdd-own-"));
+    try {
+      const xml = `<?xml version="1.0"?>
+        <TestRun>
+          <Results>
+            <UnitTestResult testId="id-1" testName="System is ready" outcome="Passed" />
+          </Results>
+          <TestDefinitions>
+            <UnitTest id="id-1">
+              <TestMethod className="${readyClass}" name="SystemIsReady" codeBase="${dir}/bin/Smoke.dll" />
+            </UnitTest>
+          </TestDefinitions>
+        </TestRun>`;
+      const parsed = parseTrx(xml, { projectDir: dir });
+      assert.strictEqual(parsed.results[0].compiled?.className, readyClass);
+      assert.strictEqual(parsed.results[0].compiled?.method, "SystemIsReady");
+      assert.strictEqual(parsed.results[0].compiled?.assemblyInProject, true);
+      assert.strictEqual(parsed.results[0].compiled?.assemblyRelation, "contained");
+      assert.strictEqual(JSON.stringify(parsed).includes("Smoke.dll"), false);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   it("marks a contradictory join and a missing definition", () => {
@@ -123,19 +132,26 @@ describe("reconciliation", () => {
   });
 
   it("refuses an assembly outside the project", () => {
-    const xml = `<?xml version="1.0"?>
-      <TestRun>
-        <Results><UnitTestResult testId="id-1" testName="System is ready" outcome="Passed" /></Results>
-        <TestDefinitions>
-          <UnitTest id="id-1"><TestMethod className="${readyClass}" name="SystemIsReady" codeBase="/elsewhere/Smoke.dll" /></UnitTest>
-        </TestDefinitions>
-      </TestRun>`;
-    const parsed = parseTrx(xml, { projectDir });
-    const report = reconcile(input({ results: parsed.results }));
-    const item = report.items.find((candidate) => candidate.displayName === "System is ready");
-    assert.strictEqual(item?.attribution, "insufficient");
-    assert.strictEqual(item?.reason, "assembly-outside-project");
-    assert.strictEqual(verifiedItems(report).length, 0);
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "bdd-own-"));
+    const elsewhere = fs.mkdtempSync(path.join(os.tmpdir(), "bdd-else-"));
+    try {
+      const xml = `<?xml version="1.0"?>
+        <TestRun>
+          <Results><UnitTestResult testId="id-1" testName="System is ready" outcome="Passed" /></Results>
+          <TestDefinitions>
+            <UnitTest id="id-1"><TestMethod className="${readyClass}" name="SystemIsReady" codeBase="${elsewhere}/Smoke.dll" /></UnitTest>
+          </TestDefinitions>
+        </TestRun>`;
+      const parsed = parseTrx(xml, { projectDir: dir });
+      const report = reconcile(input({ results: parsed.results }));
+      const item = report.items.find((candidate) => candidate.displayName === "System is ready");
+      assert.strictEqual(item?.attribution, "insufficient");
+      assert.strictEqual(item?.reason, "assembly-outside-project");
+      assert.strictEqual(verifiedItems(report).length, 0);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+      fs.rmSync(elsewhere, { recursive: true, force: true });
+    }
   });
 
   it("demonstrates a class and method and keeps accepted counts", () => {

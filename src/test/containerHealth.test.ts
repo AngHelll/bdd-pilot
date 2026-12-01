@@ -3,7 +3,9 @@ import { describe, it } from "node:test";
 import {
   computeRollup,
   containerHealth,
+  containerTestingColor,
   ContainerHealth,
+  formatRollupDescription,
   OutcomeRollup,
   rollupSeverity,
 } from "../core/gherkin/outcomeRollup";
@@ -53,6 +55,10 @@ const fixtures: Array<{
     severity: "failed",
   },
   { name: "empty", passed: 0, failed: 0, skipped: 0, health: undefined, severity: undefined },
+  { name: "only unknown", passed: 0, failed: 0, skipped: 0, unknown: 3, health: "unverified", severity: "unverified" },
+  { name: "passed plus unknown", passed: 3, failed: 0, skipped: 0, unknown: 1, health: "unverified", severity: "unverified" },
+  { name: "skipped plus unknown", passed: 0, failed: 0, skipped: 2, unknown: 1, health: "unverified", severity: "unverified" },
+  { name: "watch still beats unknown", passed: 18, failed: 2, skipped: 0, unknown: 5, health: "watch", severity: "failed" },
 ];
 
 describe("containerHealth", () => {
@@ -61,6 +67,28 @@ describe("containerHealth", () => {
       const rollup = rollupOf(row.passed, row.failed, row.skipped, row.unknown ?? 0);
       assert.strictEqual(containerHealth(rollup), row.health);
       assert.strictEqual(rollupSeverity(rollup), row.severity);
+      if ((row.unknown ?? 0) > 0) {
+        assert.strictEqual(rollup.unknown, row.unknown);
+        assert.strictEqual(rollup.withResults, row.passed + row.failed + row.skipped + (row.unknown ?? 0));
+      }
     });
   }
+
+  it("a missing unknown field is zero and does not block a complete pass", () => {
+    const rollup: OutcomeRollup = { passed: 2, failed: 0, skipped: 0, withResults: 2 };
+    assert.strictEqual(containerHealth(rollup), "passed");
+    assert.strictEqual(rollupSeverity(rollup), "passed");
+    assert.strictEqual(formatRollupDescription(rollup), "2 passed");
+  });
+
+  it("keeps an unverified container off the passed, failed, and skipped icons", () => {
+    const mixed = rollupOf(3, 0, 0, 1);
+    assert.strictEqual(containerTestingColor(containerHealth(mixed)), undefined);
+    assert.strictEqual(containerTestingColor(containerHealth(rollupOf(0, 0, 0, 2))), undefined);
+    assert.strictEqual(containerTestingColor(containerHealth(rollupOf(1, 1, 0, 4))), "failed");
+    assert.strictEqual(containerTestingColor(containerHealth(rollupOf(18, 2, 0, 1))), "warning");
+    assert.strictEqual(containerTestingColor(containerHealth(rollupOf(4, 0, 0))), "passed");
+    assert.strictEqual(containerTestingColor(containerHealth(rollupOf(0, 0, 2))), "skipped");
+    assert.strictEqual(formatRollupDescription(mixed), "3 passed · 1 unverified");
+  });
 });

@@ -959,9 +959,13 @@ function applyLeafRunResult(
     return;
   }
 
+  // @types/vscode declares TestRun.skipped(test: TestItem): void. It does not
+  // accept a TestMessage, so the structured diagnostic stays on the store and
+  // the tree tooltip. This call only closes the Test Explorer item. It is not
+  // a runner skip.
   opts.run.skipped(item);
   const note = projection?.notes.get(storedKey);
-  item.description = note ? `Not verified (${note})` : item.description;
+  item.description = note ? t(opts.locale, "tree.notVerified") : item.description;
 }
 
 function outlineOrScenarioKey(data: TestExplorerItemData): string {

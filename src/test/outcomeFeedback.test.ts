@@ -45,7 +45,7 @@ describe("outcomeFeedback", () => {
       },
       "es",
     );
-    assert.match(md, /Last run: \*\*fallido\*\*/);
+    assert.match(md, /Resultado: fallido/);
     assert.match(md, /Error: Expected true but was false/);
   });
 
@@ -65,7 +65,7 @@ describe("outcomeFeedback", () => {
       },
       "en",
     );
-    assert.match(md, /Last run: \*\*skipped\*\*/);
+    assert.match(md, /Result: skipped/);
     assert.match(md, /Skip: skipped by runner/);
   });
 });

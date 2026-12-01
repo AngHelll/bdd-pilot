@@ -25,10 +25,12 @@ export type EvidenceState = "accepted-trx" | "accepted-cucumber" | "partial-live
 export type ReconciliationReason =
   | "join-contradictory"
   | "assembly-outside-project"
+  | "assembly-contradictory"
   | "join-missing"
   | "custom-generator-config"
   | "generator-unverified"
   | "namespace-unknown"
+  | "framework-indeterminate"
   | "row-unseparated"
   | "display-only"
   | "multiplicity"
@@ -269,8 +271,9 @@ function bindResult(result: TestResult, input: ReconcileInput, index: CatalogInd
   if (result.joinIssue === "join-contradictory") {
     return cover(baseItem(result, "insufficient", scopeWithoutLeaf(input), "join-contradictory"));
   }
-  if (result.compiled?.assemblyInProject === false) {
-    return cover(baseItem(result, "insufficient", scopeWithoutLeaf(input), "assembly-outside-project"));
+  const ownership = ownershipReason(result);
+  if (ownership) {
+    return cover(baseItem(result, "insufficient", scopeWithoutLeaf(input), ownership));
   }
   if (result.compiled && !result.joinIssue) {
     return bindCompiled(result, input, index);
@@ -423,12 +426,32 @@ function collapseSharedLeaves(claimed: Map<string, ReconciliationItem[]>): void 
   }
 }
 
+function ownershipReason(result: TestResult): ReconciliationReason | undefined {
+  const compiled = result.compiled;
+  if (!compiled) {
+    return undefined;
+  }
+  if (compiled.assemblyRelation === "contradictory") {
+    return "assembly-contradictory";
+  }
+  if (compiled.assemblyInProject === false) {
+    return "assembly-outside-project";
+  }
+  if (compiled.assemblyInProject !== true) {
+    return "relation-unknown";
+  }
+  return undefined;
+}
+
 function factReason(facts: ProjectSelectionFacts): ReconciliationReason | undefined {
   if (facts.customConfig) {
     return "custom-generator-config";
   }
   if (facts.generatorHint !== "reqnroll") {
     return "generator-unverified";
+  }
+  if (facts.frameworkIndeterminate && !facts.rootNamespace) {
+    return "framework-indeterminate";
   }
   if (!facts.rootNamespace) {
     return "namespace-unknown";

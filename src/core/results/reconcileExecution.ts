@@ -1,9 +1,9 @@
 import { DomainGroup } from "../gherkin/model";
 import { FilterMappingConfig } from "../runner/filterMapping";
 import { collectOutcomeKeysForTargets } from "../runner/runScope";
-import { readProjectSelectionFacts } from "../runner/selectionFacts";
+import { ProjectSelectionFacts, readProjectSelectionFacts } from "../runner/selectionFacts";
 import { RunTarget } from "../runner/runTarget";
-import { catalogFeaturePaths, freezeCatalog } from "./frozenCatalog";
+import { catalogFeaturePaths, freezeCatalog, FrozenLeaf } from "./frozenCatalog";
 import { ResultAcceptance } from "./resultAcceptance";
 import { UnifiedSummary } from "./resultLoader";
 import { demonstratedScenarios, reconcile, ReconciliationReport } from "./reconciliation";
@@ -28,9 +28,11 @@ export function reconcileLoadedRun(input: {
   mapping: FilterMappingConfig;
   canceled: boolean;
   sourceAtStart: SourceRead;
+  /** Catalog and facts admitted before spawn. When set, this function does not read the project again. */
+  admitted?: { facts: ProjectSelectionFacts; catalog: readonly FrozenLeaf[] };
 }): { scenarios: ScenarioRunRecord[]; report: ReconciliationReport } {
-  const facts = readProjectSelectionFacts(input.testTarget, input.projectDir);
-  const catalog = freezeCatalog(input.domains, facts, input.projectDir, input.mapping);
+  const facts = input.admitted?.facts ?? readProjectSelectionFacts(input.testTarget, input.projectDir);
+  const catalog = input.admitted?.catalog ?? freezeCatalog(input.domains, facts, input.projectDir, input.mapping);
   const keys = collectOutcomeKeysForTargets(input.targets, input.domains);
   const scope = keys === "all" || keys.size > 0 ? "known" : "unknown";
   const sourceReview = reviewSource(input.sourceAtStart.revision, readSourceRevision(catalogFeaturePaths(input.domains)));

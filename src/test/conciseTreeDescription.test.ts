@@ -113,4 +113,22 @@ describe("conciseTreeDescription", () => {
       "not run",
     );
   });
+
+  it("says not verified without the stored diagnostic code", () => {
+    const phrase = conciseLeafDescription({
+      outcome: "unknown",
+      attributionNote: "insufficient:not-observed",
+      locale: "en",
+    });
+    assert.strictEqual(phrase, "Not verified");
+    assert.doesNotMatch(phrase ?? "", /insufficient|not-observed/);
+    assert.strictEqual(
+      conciseLeafDescription({
+        outcome: "unknown",
+        attributionNote: "insufficient:not-observed",
+        locale: "es",
+      }),
+      "Sin verificar",
+    );
+  });
 });

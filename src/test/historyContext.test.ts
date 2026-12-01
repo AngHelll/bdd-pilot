@@ -122,6 +122,25 @@ describe("historyContext", () => {
     });
     assert.strictEqual(cucumber, undefined);
 
+    const approximate = selectContextualTrx({
+      activeKey: active,
+      history: [
+        entry({
+          id: "approx",
+          projectKey: active,
+          trxPath: ours,
+          publication: "accepted",
+          source: "trx",
+          authority: "trx",
+          acceptanceReason: "trx-usable",
+          reason: "row-unmodified",
+          precision: "approximate",
+        }),
+      ],
+      candidates: [file(dir, "bdd-pilot-eaaaaaaaaaaaaaaaa.trx", 10)],
+    });
+    assert.strictEqual(approximate?.candidate.absolutePath, ours);
+
     const partial = selectContextualTrx({
       activeKey: active,
       history: [

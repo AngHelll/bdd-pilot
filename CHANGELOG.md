@@ -6,6 +6,18 @@ Versioning: [Semver](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.88.0] — 2026-12-01
+
+### Added
+- **Effective project** — Before tests start, Pilot reads the namespace and package references that apply to that run, including values inherited from a Directory.Build file and versions managed in a central file. The read uses the configuration of the run. Discovery, reopening the project, and reading the results do not start another read, and the evaluation is not saved for a later run.
+
+### Changed
+- **Compiled results** — A result belongs to the project when its assembly path matches the project output. The same DLL name in another folder is not enough. A path that contradicts the known output stays unverified. A missing assembly path is not shown as verified. Pilot does not check that the assembly was built from the current sources. A solution with several projects, or a project that targets more than one framework without an explicit framework, does not invent one output path.
+- **Generator adapters** — Reqnroll.xUnit, Reqnroll.NUnit, and Reqnroll.MSTest are recognized when the referenced package and the stock plugin path agree. That pair was measured for Reqnroll 3.3.4. A plugin whose file name only looks official, an unknown plugin, or a generator setting that can change the compiled names leaves the result unverified. An empty plugin list is not treated as proof that no plugin exists. Reqnroll.TUnit was not measured.
+- **Unverified results** — A result that cannot be tied to one scenario is not presented as a complete success. The accepted pass, fail, and skip counts stay the counts from the report. Notes from earlier runs stay separate from the run on screen, and the tree shows when attribution stopped.
+- **Tooltips** — A tooltip leads with what the row is, its state, and the limit that applies. Outline knowledge and retained history follow, in English and Spanish. A cell is shown as text and cannot open a command, a link, or HTML.
+- **Public run API** — `apiVersion` stays 1. Project evaluation, attribution limits, and the reorganized tooltips stay inside Pilot. `getLastRun()`, `getRunHistory()`, and the completion events do not gain fields.
+
 ## [1.87.0] — 2026-11-30
 
 ### Added

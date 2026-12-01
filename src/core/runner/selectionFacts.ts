@@ -1,18 +1,24 @@
 import * as fs from "fs";
 import * as path from "path";
+import { reqnrollConfigIsCustom } from "../project/generatorConfig";
 
 /**
- * Local facts for a selection strategy.
- * A Reqnroll package reference is a hint. It does not prove the generator that
- * actually ran, and it does not read Directory.Build.props or invoke MSBuild.
+ * Facts a selection strategy consumes. This reader is the declared source.
+ * It does not evaluate MSBuild and it does not prove which generator ran.
  */
 export interface ProjectSelectionFacts {
   /** A Reqnroll package was seen and no contradictory generator reference was seen. */
   generatorHint: "reqnroll" | "unverified";
-  /** True when reqnroll.json declares something other than `$schema` and `language.feature`. */
+  /** True when reqnroll.json cannot be shown to preserve compiled identity. */
   customConfig: boolean;
-  /** Single unconditional literal RootNamespace. Absent when a local contradiction was seen. */
+  /**
+   * Namespace admitted for this preparation.
+   * A declared literal is not an evaluated value. Callers that need the origin
+   * read the project snapshot, not this field.
+   */
   rootNamespace?: string;
+  /** The evaluation could not reduce a single TargetFramework. */
+  frameworkIndeterminate?: boolean;
 }
 
 const ROOT_NS = /<RootNamespace(\s[^>]*)?>([^<]*)<\/RootNamespace>/gi;
@@ -90,37 +96,6 @@ function packageIncludes(text: string): string[] {
     names.push(match[1]);
   }
   return names;
-}
-
-function reqnrollConfigIsCustom(body: string | undefined): boolean {
-  if (body === undefined) {
-    return false;
-  }
-  if (!body.trim()) {
-    return true;
-  }
-  try {
-    const json = JSON.parse(body) as unknown;
-    if (!json || typeof json !== "object" || Array.isArray(json)) {
-      return true;
-    }
-    const record = json as Record<string, unknown>;
-    for (const key of Object.keys(record)) {
-      if (key !== "$schema" && key !== "language") {
-        return true;
-      }
-    }
-    if (record.language === undefined) {
-      return false;
-    }
-    const language = record.language;
-    if (!language || typeof language !== "object" || Array.isArray(language)) {
-      return true;
-    }
-    return Object.keys(language as Record<string, unknown>).some((key) => key !== "feature");
-  } catch {
-    return true;
-  }
 }
 
 function readRootNamespace(text: string): string | undefined {

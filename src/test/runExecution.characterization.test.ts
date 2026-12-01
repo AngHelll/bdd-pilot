@@ -220,8 +220,11 @@ function simulateDotnetTest(
   })();
 }
 
+let fixtureProjectDir = "";
+
 function createProject(): string {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "bdd-pilot-runexec-"));
+  fixtureProjectDir = dir;
   tempDirs.push(dir);
   fs.writeFileSync(
     path.join(dir, "Orders.csproj"),
@@ -327,8 +330,8 @@ function trxDocument(resultsXml: string): string {
   return `<?xml version="1.0" encoding="UTF-8"?>
 <TestRun xmlns="http://microsoft.com/schemas/VisualStudio/TeamTest/2010">
   <TestDefinitions>
-    <UnitTest id="place-order"><TestMethod className="Sample.Features.OrdersFeature" name="PlaceOrder" /></UnitTest>
-    <UnitTest id="add-item"><TestMethod className="Sample.Features.OrdersFeature" name="AddItem" /></UnitTest>
+    <UnitTest id="place-order"><TestMethod className="Sample.Features.OrdersFeature" name="PlaceOrder" codeBase="${fixtureProjectDir}/bin/Orders.dll" /></UnitTest>
+    <UnitTest id="add-item"><TestMethod className="Sample.Features.OrdersFeature" name="AddItem" codeBase="${fixtureProjectDir}/bin/Orders.dll" /></UnitTest>
   </TestDefinitions>
   <Results>
     ${resultsXml}

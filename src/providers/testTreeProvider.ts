@@ -11,6 +11,7 @@ import { PilotLocale } from "../core/i18n";
 import {
   computeRollup,
   containerHealth,
+  containerTestingColor,
   formatRollupDescription,
   formatRollupDescriptionLocalized,
   rollupSeverity,
@@ -28,6 +29,7 @@ import {
   truncateErrorSnippet,
 } from "../core/results/outcomeFeedback";
 import {
+  SkipReason,
   skipReasonLabelForTreeOutcome,
   skipReasonMessage,
 } from "../core/results/skipReason";
@@ -46,6 +48,7 @@ import {
 import {
   buildDomainTooltipMarkdown,
   buildFeatureTooltipMarkdown,
+  buildTagTooltipMarkdown,
   buildScenarioTooltipMarkdown,
   treeLeafNavigationLine,
 } from "../core/gherkin/treeLabels";
@@ -54,7 +57,6 @@ import {
   formatTreeLeafLabel,
   leafResultStateLabel,
   nativeAccessibilityLabel,
-  prependScenarioLevelTooltip,
   TreeA11yLevel,
   TreeLeafLevel,
 } from "../core/gherkin/treePresentation";
@@ -125,8 +127,10 @@ import {
 } from "../core/gherkin/featureFileSync";
 import {
   censusDeclaredOutline,
+  DeclaredOutline,
   formatDeclaredOutlineMarkdown,
-  formatDeclaredRowMarkdown,
+  formatDeclaredRowCells,
+  formatDeclaredRowNotes,
   readDeclaredOutline,
 } from "../core/gherkin/theoryKnowledge";
 import {
@@ -292,28 +296,21 @@ export class TestTreeProvider implements vscode.TreeDataProvider<TreeNode> {
     return this.historicalPaint;
   }
 
-  private historicalOutline(feature: FeatureInfo, scenario: ScenarioInfo): HistoricalOutlineEvidence | undefined {
-    const outline = readDeclaredOutline(feature, scenario);
-    if (!scenario.isOutline && outline.rows.length === 0) {
+  private historicalForOutline(
+    feature: FeatureInfo,
+    outline: DeclaredOutline,
+  ): HistoricalOutlineEvidence | undefined {
+    if (!outline.isOutline && outline.rows.length === 0) {
       return undefined;
     }
     return paintOutline(this.currentHistoricalPaint(), feature.filePath, outline);
   }
 
-  private historicalOutlineMarkdown(feature: FeatureInfo, scenario: ScenarioInfo, locale: PilotLocale): string | undefined {
-    const evidence = this.historicalOutline(feature, scenario);
-    return evidence ? formatHistoricalOutlineMarkdown(evidence, locale) : undefined;
-  }
-
-  private historicalRowMarkdown(
-    feature: FeatureInfo,
-    scenario: ScenarioInfo,
-    rowIndex: number,
-    locale: PilotLocale,
-  ): string | undefined {
-    const evidence = this.historicalOutline(feature, scenario);
-    const row = evidence?.rows.find((item) => item.rowIndex === rowIndex);
-    return evidence && row ? formatHistoricalRowMarkdown(evidence, row, locale) : undefined;
+  private restoredLabel(locale: PilotLocale): string | undefined {
+    if (this.outcomeStore.evidence()?.kind !== "restored") {
+      return undefined;
+    }
+    return t(locale, "evidence.restoredTrx");
   }
 
   /**
@@ -768,9 +765,18 @@ export class TestTreeProvider implements vscode.TreeDataProvider<TreeNode> {
     assignConciseDescription(item, conciseContainerDescription(rollup, locale));
     item.iconPath = containerIcon("tag", rollup, display.displayMode);
     item.contextValue = TREE_ITEM_CONTEXT.tag;
-    item.tooltip = new vscode.MarkdownString(
-      [`**@${node.group.tag}**`, "", `${refs.length} scenario(s)`, formatRollupDescription(rollup)].join("\n"),
+    const rollupText = formatRollupDescriptionLocalized(rollup, locale) ?? formatRollupDescription(rollup);
+    const tagTooltip = new vscode.MarkdownString(
+      buildTagTooltipMarkdown(
+        node.group.tag,
+        refs.length,
+        rollupText,
+        locale,
+        rollupText ? this.restoredLabel(locale) : undefined,
+      ),
     );
+    tagTooltip.isTrusted = false;
+    item.tooltip = tagTooltip;
     applyExperimentalAccessibility(
       item,
       locale,
@@ -797,6 +803,8 @@ export class TestTreeProvider implements vscode.TreeDataProvider<TreeNode> {
         node.group.features.length,
         scenarioCount,
         rollupText,
+        locale,
+        rollupText ? this.restoredLabel(locale) : undefined,
       ),
     );
     tooltip.isTrusted = false;
@@ -818,13 +826,16 @@ export class TestTreeProvider implements vscode.TreeDataProvider<TreeNode> {
     const item = new vscode.TreeItem(node.feature.name, vscode.TreeItemCollapsibleState.Collapsed);
     item.id = featureTreeItemId(node.feature.filePath);
     assignConciseDescription(item, conciseContainerDescription(rollup, locale));
+    const rollupText = formatRollupDescriptionLocalized(rollup, locale) ?? formatRollupDescription(rollup);
     const tooltip = new vscode.MarkdownString(
       buildFeatureTooltipMarkdown(
         node.feature.name,
         path.basename(node.feature.filePath),
         scenarioCount,
         node.feature.tags,
-        formatRollupDescription(rollup),
+        rollupText,
+        locale,
+        rollupText ? this.restoredLabel(locale) : undefined,
       ),
     );
     tooltip.isTrusted = false;
@@ -894,6 +905,11 @@ export class TestTreeProvider implements vscode.TreeDataProvider<TreeNode> {
     const rollupText = rollup
       ? formatRollupDescriptionLocalized(rollup, locale) ?? formatRollupDescription(rollup)
       : undefined;
+    const outline = node.scenario.isOutline || hasExamples
+      ? readDeclaredOutline(node.feature, node.scenario)
+      : undefined;
+    const history = outline ? this.historicalForOutline(node.feature, outline) : undefined;
+    const declared = outline ? declaredOutlineMarkdown(outline, locale) : undefined;
     const tooltipMarkdown = buildScenarioTooltipMarkdown(
       {
         scenarioName: node.scenario.name,
@@ -903,7 +919,8 @@ export class TestTreeProvider implements vscode.TreeDataProvider<TreeNode> {
         featureTags: node.feature.tags,
         scenarioTags: node.scenario.tags,
         isOutline: node.scenario.isOutline,
-        outcomeLabel: outcome ? formatOutcomeForTooltip(outcome, locale) : undefined,
+        outcomeLabel: hasExamples || !outcome ? undefined : formatOutcomeForTooltip(outcome, locale),
+        showNotRun: !hasExamples && !outcome && !skipReason,
         durationMs,
         exampleCount: node.scenario.examples?.length,
         rollupSummary: rollupText,
@@ -911,19 +928,22 @@ export class TestTreeProvider implements vscode.TreeDataProvider<TreeNode> {
           outcome === "failed" && errorMessage
             ? truncateErrorSnippet(errorMessage)
             : undefined,
-        skipReasonLabel: skipReason
-          ? skipReasonMessage(skipReason, locale)
-          : skipReasonLabelForTreeOutcome(outcome, locale),
-        historicalMarkdown: this.historicalOutlineMarkdown(node.feature, node.scenario, locale),
-        declaredMarkdown: outlineTooltipMarkdown(node.feature, node.scenario, locale),
+        skipReasonLabel: leafSkipLabel(skipReason, hasExamples ? undefined : outcome, locale),
+        historicalMarkdown: history ? formatHistoricalOutlineMarkdown(history, locale) : undefined,
+        declaredMarkdown: declared?.markdown,
+        incompleteTable: declared?.incomplete,
+        restoredLabel: rollupText || outcome ? this.restoredLabel(locale) : undefined,
+        attributionNote: this.outcomeStore.getAttributionNote(
+          scenarioKey(node.feature, node.scenario),
+        ),
+        levelLine:
+          level === "scenario" && presentation === "nativePrecision"
+            ? `_${t(locale, "tree.a11y.levelScenario")}_`
+            : undefined,
       },
       locale,
     );
-    const tooltip = new vscode.MarkdownString(
-      level === "scenario"
-        ? prependScenarioLevelTooltip(tooltipMarkdown, locale, presentation)
-        : tooltipMarkdown,
-    );
+    const tooltip = new vscode.MarkdownString(tooltipMarkdown);
     tooltip.isTrusted = false;
     item.tooltip = tooltip;
 
@@ -999,6 +1019,11 @@ export class TestTreeProvider implements vscode.TreeDataProvider<TreeNode> {
       }),
     );
 
+    const outline = readDeclaredOutline(node.feature, node.scenario);
+    const census = censusDeclaredOutline(outline);
+    const row = outline.rows.find((item) => item.rowIndex === node.example.rowIndex);
+    const history = this.historicalForOutline(node.feature, outline);
+    const rowHistory = history?.rows.find((item) => item.rowIndex === node.example.rowIndex);
     const tooltip = new vscode.MarkdownString(
       buildScenarioTooltipMarkdown(
         {
@@ -1011,17 +1036,20 @@ export class TestTreeProvider implements vscode.TreeDataProvider<TreeNode> {
           isOutline: true,
           exampleRowLabel: node.example.label,
           exampleTags: node.example.tags,
+          rowCellsMarkdown: row ? formatDeclaredRowCells(row, locale) : undefined,
           outcomeLabel: outcome ? formatOutcomeForTooltip(outcome, locale) : undefined,
+          showNotRun: !outcome && !skipReason,
           durationMs,
           errorSnippet:
             outcome === "failed" && errorMessage
               ? truncateErrorSnippet(errorMessage)
               : undefined,
-          skipReasonLabel: skipReason
-            ? skipReasonMessage(skipReason, locale)
-            : skipReasonLabelForTreeOutcome(outcome, locale),
-          historicalMarkdown: this.historicalRowMarkdown(node.feature, node.scenario, node.example.rowIndex, locale),
-          declaredMarkdown: rowTooltipMarkdown(node.feature, node.scenario, node.example.rowIndex, locale),
+          skipReasonLabel: leafSkipLabel(skipReason, outcome, locale),
+          historicalMarkdown:
+            history && rowHistory ? formatHistoricalRowMarkdown(history, rowHistory, locale) : undefined,
+          declaredMarkdown: row ? formatDeclaredRowNotes(outline, census, row, locale) : undefined,
+          restoredLabel: outcome ? this.restoredLabel(locale) : undefined,
+          attributionNote: this.outcomeStore.getAttributionNote(key),
         },
         locale,
       ),
@@ -1201,9 +1229,8 @@ function containerIcon(
   if (!shouldTintContainerIcon(mode, rollup)) {
     return new vscode.ThemeIcon(baseIcon);
   }
-  const health = containerHealth(rollup);
-  switch (health) {
-    case "watch":
+  switch (containerTestingColor(containerHealth(rollup))) {
+    case "warning":
       return new vscode.ThemeIcon(baseIcon, new vscode.ThemeColor("list.warningForeground"));
     case "failed":
       return new vscode.ThemeIcon(baseIcon, new vscode.ThemeColor("testing.iconFailed"));
@@ -1245,32 +1272,35 @@ function themeIconFromSpec(spec: TreeLeafIconSpec): vscode.ThemeIcon {
   }
 }
 
-function outlineTooltipMarkdown(
-  feature: FeatureInfo,
-  scenario: ScenarioInfo,
+function declaredOutlineMarkdown(
+  outline: DeclaredOutline,
   locale: PilotLocale,
-): string | undefined {
-  const outline = readDeclaredOutline(feature, scenario);
+): { markdown?: string; incomplete: boolean } {
   const hasTable = outline.blocks.length > 0 || outline.rows.length > 0;
   const hasParams = outline.parameters.length > 0;
-  if (!scenario.isOutline && !hasTable && !hasParams) {
-    return undefined;
+  if (!outline.isOutline && !hasTable && !hasParams) {
+    return { incomplete: false };
   }
-  return formatDeclaredOutlineMarkdown(outline, censusDeclaredOutline(outline), locale);
+  return {
+    incomplete: outline.incomplete,
+    markdown: formatDeclaredOutlineMarkdown(outline, censusDeclaredOutline(outline), locale, {
+      omitIncompleteBanner: outline.incomplete,
+    }),
+  };
 }
 
-function rowTooltipMarkdown(
-  feature: FeatureInfo,
-  scenario: ScenarioInfo,
-  rowIndex: number,
+function leafSkipLabel(
+  skipReason: SkipReason | undefined,
+  outcome: TestOutcome | undefined,
   locale: PilotLocale,
 ): string | undefined {
-  const outline = readDeclaredOutline(feature, scenario);
-  const row = outline.rows.find((item) => item.rowIndex === rowIndex);
-  if (!row) {
+  if (skipReason) {
+    return skipReasonMessage(skipReason, locale);
+  }
+  if (outcome === "unknown") {
     return undefined;
   }
-  return formatDeclaredRowMarkdown(outline, censusDeclaredOutline(outline), row, locale);
+  return skipReasonLabelForTreeOutcome(outcome, locale);
 }
 
 function applyExperimentalAccessibility(

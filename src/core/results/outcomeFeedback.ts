@@ -32,7 +32,7 @@ export function formatOutcomeForTooltip(outcome: TestOutcome, locale: PilotLocal
     case "skipped":
       return t(locale, "outcome.skipped");
     default:
-      return outcome;
+      return t(locale, "skip.unknown");
   }
 }
 

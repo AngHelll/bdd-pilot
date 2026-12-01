@@ -111,6 +111,13 @@ describe("treePresentation", () => {
     assert.strictEqual(leafResultStateLabel("es", "unknown", undefined), "resultado desconocido");
     assert.strictEqual(leafResultStateLabel("en", undefined, undefined), "not run");
     assert.strictEqual(leafResultStateLabel("es", undefined, undefined), "sin ejecutar");
+    assert.strictEqual(containerResultStateLabel("en", undefined), "not run");
+    assert.strictEqual(containerResultStateLabel("en", "unverified"), "includes unverified results");
+    assert.strictEqual(containerResultStateLabel("es", "unverified"), "incluye resultados sin verificar");
+    assert.strictEqual(
+      formatTreeAccessibilityLabel("en", "feature", "Welcome", containerResultStateLabel("en", "unverified")),
+      "Feature. Includes unverified results. Welcome.",
+    );
     assert.strictEqual(
       formatTreeAccessibilityLabel(
         "en",
@@ -209,8 +216,8 @@ describe("treePresentation", () => {
       "es",
     );
     assert.match(md, /Error: Expected true but was false/);
-    assert.match(md, /Duration: 1\.2 s \(1200 ms\)/);
-    assert.match(md, /Last run: \*\*fallido\*\*/);
+    assert.match(md, /Duración: 1\.2 s \(1200 ms\)/);
+    assert.match(md, /Resultado: fallido/);
   });
 
   it("states the scenario level in the tooltip only for native precision", () => {
@@ -243,7 +250,7 @@ describe("treePresentation", () => {
       },
       "en",
     );
-    assert.match(outline, /_Scenario Outline_/);
+    assert.match(outline, /Scenario Outline/);
     assert.match(outline, /Example row: `first=5, second=7 \+1`/);
   });
 

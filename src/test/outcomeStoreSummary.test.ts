@@ -58,6 +58,6 @@ describe("summarizeOutcomeStore", () => {
     store.set(outlineRowKey(feature, outline, 0), "failed");
 
     const rollup = summarizeOutcomeStore(store, [domain]);
-    assert.deepStrictEqual(rollup, { passed: 1, failed: 1, skipped: 0, withResults: 2 });
+    assert.deepStrictEqual(rollup, { passed: 1, failed: 1, skipped: 0, unknown: 0, withResults: 2 });
   });
 });

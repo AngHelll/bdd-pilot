@@ -3,6 +3,7 @@ import * as vscode from "vscode";
 import { maybeWriteLastFailureArtifactFromRehydrate } from "../core/diagnostics/lastFailureArtifact";
 import { buildFailureSnapshotFromHistoryEntry } from "../core/diagnostics/failureSnapshotFromArtifacts";
 import { RehydrateNotice } from "../core/results/rehydrateNotice";
+import { planRestoredCommit, restoredEvidence } from "../core/results/resultEvidence";
 import { RunTarget } from "../core/runner/runTarget";
 import { UnifiedSummary } from "../core/results/resultLoader";
 import { ReconciliationReport } from "../core/results/reconciliation";
@@ -205,7 +206,10 @@ export function createRehydrateHandlers(deps: RehydrateDeps) {
     const lastHistory = entry;
     const token = deps.outcomeStore.beginExclusiveWrite();
     const painted = paintStoredEntry(deps.outcomeStore, deps.treeProvider.getDomains(), ctx.projectDir, entry);
-    deps.outcomeStore.abandonExclusiveWrite(token);
+    const publication = planRestoredCommit(entry, painted.label);
+    if (!publication || !deps.outcomeStore.commitExclusiveEvidence(token, restoredEvidence(publication))) {
+      deps.outcomeStore.abandonExclusiveWrite(token);
+    }
     if (!painted.painted) {
       finish(painted.label);
       return;

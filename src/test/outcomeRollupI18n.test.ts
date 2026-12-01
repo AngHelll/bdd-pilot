@@ -14,7 +14,14 @@ describe("outcomeRollup i18n", () => {
 
   it("formatRollupDescriptionLocalized uses Spanish labels", () => {
     const rollup = computeRollup(["failed", "skipped"]);
-    assert.strictEqual(formatRollupDescriptionLocalized(rollup, "es"), "1 fallidos · 1 omitidos");
+    assert.strictEqual(formatRollupDescriptionLocalized(rollup, "es"), "1 fallido · 1 omitido");
+  });
+
+  it("places unverified after the classified counts", () => {
+    const rollup = computeRollup(["passed", "unknown", "skipped"]);
+    assert.strictEqual(formatRollupDescriptionLocalized(rollup, "en"), "1 passed · 1 skipped · 1 unverified");
+    assert.strictEqual(formatRollupDescriptionLocalized(rollup, "es"), "1 correcto · 1 omitido · 1 sin verificar");
+    assert.strictEqual(rollup.withResults, 3);
   });
 
   it("prependRollupLocalized prepends to base description", () => {

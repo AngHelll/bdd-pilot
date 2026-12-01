@@ -639,6 +639,35 @@ describe("execution record", () => {
     assert.ok(withResults > withFacts.length + 1000);
   });
 
+  it("keeps approximation and an accepted TRX together on the same history entry", () => {
+    const entry: RunHistoryEntry = {
+      id: "approx",
+      timestamp: 10,
+      stage: "dev",
+      mode: "parallel",
+      passed: 1,
+      failed: 0,
+      skipped: 0,
+      total: 1,
+      scenarios: [],
+      precision: "approximate",
+      reason: "row-unmodified",
+      publication: "accepted",
+      authority: "trx",
+      source: "trx",
+      acceptanceReason: "trx-usable",
+      attribution: "reconciliation-v1",
+    };
+    const facts = fromHistoryEntry(entry);
+    assert.strictEqual(facts?.precision, "approximate");
+    assert.strictEqual(facts?.reason, "row-unmodified");
+    assert.strictEqual(facts?.publication?.publication, "accepted");
+    if (facts?.publication?.publication === "accepted") {
+      assert.strictEqual(facts.publication.reason, "trx-usable");
+      assert.strictEqual(facts.publication.source, "trx");
+    }
+  });
+
   it("refuses to seal a context that was never given a clock", () => {
     const context = opened();
     assert.throws(() =>

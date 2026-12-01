@@ -252,7 +252,7 @@ describe("testExplorerLabels", () => {
     store.set("/f/F.feature::1::A", "failed");
 
     const desc = buildTestExplorerDomainDescription(domain, store, display, "es");
-    assert.ok(desc.includes("1 fallidos"));
+    assert.ok(desc.includes("1 fallido"));
     assert.ok(desc.includes("1 feature"));
   });
 

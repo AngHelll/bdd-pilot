@@ -5,6 +5,7 @@ import {
   formatOutlineIdentityLabel,
   formatScenarioIdentityLabel,
 } from "./treeLabels";
+import { RollupSeverity } from "./outcomeRollup";
 import { formatOutcomeForTooltip } from "../results/outcomeFeedback";
 import { SkipReason } from "../results/skipReason";
 import { TestOutcome } from "../results/trxParser";
@@ -210,8 +211,11 @@ export function leafResultStateLabel(
 
 export function containerResultStateLabel(
   locale: PilotLocale,
-  severity: "failed" | "passed" | "skipped" | undefined,
+  severity: RollupSeverity | undefined,
 ): string {
+  if (severity === "unverified") {
+    return t(locale, "tree.containerUnverified");
+  }
   if (!severity) {
     return t(locale, "tree.leafPending");
   }

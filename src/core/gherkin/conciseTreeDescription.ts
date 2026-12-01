@@ -28,7 +28,9 @@ export interface ConciseLeafInput {
  */
 export function conciseContainerDescription(rollup: OutcomeRollup, locale: PilotLocale): string {
   if (rollup.failed > 0) {
-    return t(locale, "rollup.failed", { count: rollup.failed });
+    return rollup.failed === 1
+      ? t(locale, "rollup.failedOne")
+      : t(locale, "rollup.failed", { count: rollup.failed });
   }
   return "";
 }
@@ -54,7 +56,7 @@ export function conciseLeafDescription(input: ConciseLeafInput): string | undefi
   }
 
   if (input.attributionNote && input.outcome !== "passed") {
-    return `Not verified (${input.attributionNote})`;
+    return t(input.locale, "tree.notVerified");
   }
 
   if (input.outcome === "passed") {
