@@ -9,7 +9,6 @@ import {
   ensureListTestsRecorded,
   heroTimingSentence,
   intervalFromMonotonicWait,
-  measureAwaitedListTests,
   projectTimingDisclosure,
   readObservedTiming,
   sanitizePersistedTiming,
@@ -65,17 +64,12 @@ describe("observed timing", () => {
     });
   });
 
-  it("records an awaited rejection and does not record a skipped wait as zero", async () => {
-    const waited = createInvocationTiming();
-    await assert.rejects(measureAwaitedListTests(waited, async () => {
-      throw new Error("timeout");
-    }, () => 0));
-    assert.strictEqual(waited.listTests.length, 1);
-    assert.strictEqual(waited.listTests[0]?.status, "measured");
-
+  it("records a skipped list-tests wait as not-applicable", () => {
     const skipped = createInvocationTiming();
     ensureListTestsRecorded(skipped);
     assert.deepStrictEqual(skipped.listTests, [{ kind: "list-tests", status: "not-applicable" }]);
+    ensureListTestsRecorded(skipped);
+    assert.strictEqual(skipped.listTests.length, 1);
   });
 
   it("seals a zero residue and omits a positive remainder when the intervals overlap", () => {

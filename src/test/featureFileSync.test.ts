@@ -12,8 +12,6 @@ import {
   normalizeFeaturePath,
   removeSavedFeature,
   renameSavedFeature,
-  resolveTheoryEnrichAction,
-  theoryDiscoveryKey,
 } from "../core/gherkin/featureFileSync";
 
 const PROJECT = "/proj";
@@ -28,8 +26,6 @@ function harness(initial?: { domains: DomainGroup[]; fileKeys: Map<string, strin
   let fileKeys = initial?.fileKeys ?? new Map<string, string>();
   let runActive = false;
   let managedRefreshes = 0;
-  let enrichSchedules = 0;
-  let reapplies = 0;
   let queued: (() => void) | undefined;
   const reads = new Map<string, string>();
 
@@ -57,13 +53,6 @@ function harness(initial?: { domains: DomainGroup[]; fileKeys: Map<string, strin
     refreshManaged: () => {
       managedRefreshes += 1;
     },
-    reapplyTheory: async () => {
-      reapplies += 1;
-      return true;
-    },
-    scheduleEnrich: () => {
-      enrichSchedules += 1;
-    },
     readFeatureText: (filePath) => reads.get(filePath),
     setTimer: (fn) => {
       queued = fn;
@@ -87,8 +76,6 @@ function harness(initial?: { domains: DomainGroup[]; fileKeys: Map<string, strin
       domains,
       fileKeys,
       managedRefreshes,
-      enrichSchedules,
-      reapplies,
     }),
   };
 }
@@ -150,31 +137,6 @@ describe("feature file identity", () => {
   });
 });
 
-describe("theory enrich decision", () => {
-  it("skips files that already have an Examples table", () => {
-    const feature = parseFeature(
-      OUTLINE,
-      ["Feature: Add", "  Scenario Outline: Sum", "    Then <a>", "    Examples:", "      | a |", "      | 1 |"].join(
-        "\n",
-      ),
-    );
-    assert.strictEqual(theoryDiscoveryKey(feature), undefined);
-    assert.strictEqual(resolveTheoryEnrichAction(feature, { names: undefined, key: undefined }, false), "skip");
-  });
-
-  it("spawns, defers, or reapplies from the cached list", () => {
-    const feature = parseFeature(OUTLINE, OUTLINE_TEXT);
-    const key = theoryDiscoveryKey(feature);
-    assert.ok(key);
-    assert.strictEqual(resolveTheoryEnrichAction(feature, { names: undefined, key: undefined }, false), "spawn");
-    assert.strictEqual(resolveTheoryEnrichAction(feature, { names: undefined, key: undefined }, true), "defer");
-    assert.strictEqual(
-      resolveTheoryEnrichAction(feature, { names: [], key }, false),
-      "reapply",
-    );
-  });
-});
-
 describe("feature file sync", () => {
   it("coalesces saves and skips refresh when the text identity is unchanged", () => {
     const box = harness();
@@ -184,47 +146,36 @@ describe("feature file sync", () => {
     const first = box.snapshot();
     assert.strictEqual(first.domains[0].features[0].name, "Login");
     assert.strictEqual(first.managedRefreshes, 1);
-    assert.strictEqual(first.enrichSchedules, 0);
 
     box.sync.onSaved(LOGIN, LOGIN_TEXT);
     box.flush();
     assert.strictEqual(box.snapshot().managedRefreshes, 1);
   });
 
-  it("schedules list-tests once, then reapplies when only the feature title changes", async () => {
+  it("refreshes an outline that declares no Examples rows", () => {
     const box = harness();
     box.sync.onSaved(OUTLINE, OUTLINE_TEXT);
     box.flush();
-    assert.strictEqual(box.snapshot().enrichSchedules, 1);
-
-    const feature = parseFeature(OUTLINE, OUTLINE_TEXT);
-    const key = theoryDiscoveryKey(feature);
-    assert.ok(key);
-    box.sync.noteTheoryList(["Sum(a: 1)"], new Map([[normalizeFeaturePath(OUTLINE), key]]));
+    const first = box.snapshot();
+    assert.strictEqual(first.managedRefreshes, 1);
+    assert.strictEqual(first.domains[0].features[0].scenarios[0].examples, undefined);
+    assert.strictEqual(first.domains[0].features[0].scenarios[0].isOutline, true);
 
     box.sync.onSaved(OUTLINE, OUTLINE_TEXT.replace("Feature: Add", "Feature: Add numbers"));
     box.flush();
-    await Promise.resolve();
     const after = box.snapshot();
-    assert.strictEqual(after.enrichSchedules, 1);
-    assert.strictEqual(after.reapplies, 1);
     assert.strictEqual(after.managedRefreshes, 2);
+    assert.strictEqual(after.domains[0].features[0].name, "Add numbers");
+    assert.strictEqual(after.domains[0].features[0].scenarios[0].examples, undefined);
   });
 
-  it("defers list-tests until the run lock is free", () => {
+  it("refreshes a saved feature while a run is active", () => {
     const box = harness();
     box.setRunActive(true);
     box.sync.onSaved(OUTLINE, OUTLINE_TEXT);
     box.flush();
-    assert.strictEqual(box.snapshot().enrichSchedules, 0);
     assert.strictEqual(box.snapshot().managedRefreshes, 1);
-
-    box.sync.flushDeferredEnrich();
-    assert.strictEqual(box.snapshot().enrichSchedules, 0);
-
-    box.setRunActive(false);
-    box.sync.flushDeferredEnrich();
-    assert.strictEqual(box.snapshot().enrichSchedules, 1);
+    assert.strictEqual(box.snapshot().domains[0].features[0].scenarios[0].name, "Sum");
   });
 
   it("drops a deleted feature and follows a rename", () => {

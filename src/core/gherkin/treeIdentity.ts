@@ -20,6 +20,20 @@ export const TREE_ITEM_CONTEXT = {
   scenario: "bddRunnableScenario",
 } as const;
 
+/** Outline with declared data rows. Run and Debug still match the leading token. */
+export function outlineWithRowsContextValue(scenario: {
+  examples?: readonly { tags?: readonly string[] }[];
+}): string {
+  const rows = scenario.examples ?? [];
+  if (rows.length === 0) {
+    return TREE_ITEM_CONTEXT.scenario;
+  }
+  const hasExampleTags = rows.some((row) => (row.tags?.length ?? 0) > 0);
+  return hasExampleTags
+    ? `${TREE_ITEM_CONTEXT.scenario} bddOutlineWithRows bddOutlineExampleTags`
+    : `${TREE_ITEM_CONTEXT.scenario} bddOutlineWithRows`;
+}
+
 /** Same predicate as `view/item/context` for Run and Debug (`viewItem =~ /^bddRunnable/`). */
 export function contextValueAllowsRunAndDebug(contextValue: string): boolean {
   return /^bddRunnable/.test(contextValue);

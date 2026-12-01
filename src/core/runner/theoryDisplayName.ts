@@ -9,8 +9,6 @@ export interface ParsedTheoryDisplayName {
   params: TheoryParam[];
 }
 
-const STEP_LINE_RE = /^\s*(?:Given|When|Then|And|But|\*)\s+/i;
-
 /**
  * Parses xUnit / Reqnroll theory display names, e.g.
  * `Add two numbers(first: "1", second: "2", result: "3", exampleTags: [])`.
@@ -188,29 +186,4 @@ function skipValue(text: string, start: number): number {
   }
   const parsed = readTheoryValue(text, start);
   return parsed?.next ?? text.length;
-}
-
-/** True when a list-tests line looks like a Reqnroll/xUnit theory row. */
-export function isTheoryDisplayNameLine(line: string): boolean {
-  return parseTheoryDisplayName(line) !== undefined;
-}
-
-/** Extracts theory display names from `dotnet test --list-tests` stdout. */
-export function extractListedTestNames(output: string): string[] {
-  const names: string[] = [];
-  for (const raw of output.split(/\r?\n/)) {
-    const line = raw.trim();
-    if (!line || line.startsWith("The following") || line.startsWith("Test run for")) {
-      continue;
-    }
-    if (line.endsWith(".dll") || line.startsWith("A total of")) {
-      continue;
-    }
-    names.push(line);
-  }
-  return names;
-}
-
-export function isStepLine(line: string): boolean {
-  return STEP_LINE_RE.test(line);
 }

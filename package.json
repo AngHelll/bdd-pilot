@@ -2,7 +2,7 @@
   "name": "bdd-pilot",
   "displayName": "BDD Pilot",
   "description": "Run Reqnroll and SpecFlow scenarios from VS Code and Cursor: one-click dotnet test by feature, scenario or @tag, results mapped to each scenario, plain-language failure diagnosis.",
-  "version": "1.86.0",
+  "version": "1.87.0",
   "publisher": "anghelll",
   "icon": "media/icon.png",
   "galleryBanner": {
@@ -91,6 +91,16 @@
         "command": "bddPilot.debugNode",
         "title": "%bddPilot.command.debugNode.title%",
         "icon": "$(debug)",
+        "enablement": "!bddPilot.running"
+      },
+      {
+        "command": "bddPilot.selectExamplesByParameter",
+        "title": "%bddPilot.command.selectExamplesByParameter.title%",
+        "enablement": "!bddPilot.running"
+      },
+      {
+        "command": "bddPilot.selectExamplesByTag",
+        "title": "%bddPilot.command.selectExamplesByTag.title%",
         "enablement": "!bddPilot.running"
       },
       {
@@ -362,6 +372,16 @@
           "command": "bddPilot.showScenarioHistory",
           "when": "view == bddPilot.tests && viewItem =~ /^bddRunnable/",
           "group": "1_history@1"
+        },
+        {
+          "command": "bddPilot.selectExamplesByParameter",
+          "when": "view == bddPilot.tests && viewItem =~ /bddOutlineWithRows/ && !bddPilot.running",
+          "group": "1_select@1"
+        },
+        {
+          "command": "bddPilot.selectExamplesByTag",
+          "when": "view == bddPilot.tests && viewItem =~ /bddOutlineExampleTags/ && !bddPilot.running",
+          "group": "1_select@2"
         }
       ]
     },

@@ -3,7 +3,7 @@ import * as fs from "fs";
 import { createRequire } from "module";
 import * as os from "os";
 import * as path from "path";
-import { after, afterEach, before, beforeEach, describe, it, mock } from "node:test";
+import { afterEach, before, beforeEach, describe, it, mock } from "node:test";
 import type * as vscode from "vscode";
 import type { createRunExecutor as CreateRunExecutor, RunExecutionDeps } from "../activation/runExecution";
 import type { PostRunFeedbackRequest } from "../core/feedback/postRunFeedback";
@@ -33,12 +33,9 @@ const nodeRequire = createRequire(__filename);
 
 type TraceEvent = { event: string; phase?: string; source?: string };
 type PreflightResult = Awaited<ReturnType<RunService["runPreflight"]>>;
-type ListTests = (...args: unknown[]) => Promise<string[]>;
 
 let host: FakeVscodeHost;
 let createRunExecutor: typeof CreateRunExecutor;
-let listTestsModule: { listDotnetTestsWithBudget: ListTests };
-let originalListTests: ListTests;
 let tempDir: string;
 let events: TraceEvent[] = [];
 
@@ -85,9 +82,7 @@ interface Harness {
 }
 
 function createHarness(options?: {
-  needsTheoryDiscovery?: boolean;
   domains?: DomainGroup[];
-  enrich?: (signal?: AbortSignal) => Promise<void>;
   onClearResults?: (state: RunOwnershipState) => void;
 }): Harness {
   const feature = featureIn(tempDir);
@@ -122,7 +117,6 @@ function createHarness(options?: {
   const treeProvider = {
     getDomains: () => domains,
     getTagGroups: () => [],
-    needsTheoryDiscovery: () => options?.needsTheoryDiscovery === true,
     clearResultsForRunScope: () => {
       harness.calls.push("clearResultsForRunScope");
       options?.onClearResults?.(harness.state);
@@ -148,10 +142,6 @@ function createHarness(options?: {
     refreshUi: () => undefined,
     getProjectContext: () => project,
     selectProject: async () => true,
-    enrichTheoryRows: async (signal) => {
-      harness.calls.push("enrichTheoryRows");
-      await options?.enrich?.(signal);
-    },
     applyRunSummaryToTree: note("applyRunSummaryToTree"),
     notifyPostRunFeedback: (request) => {
       harness.feedback.push(request);
@@ -187,8 +177,6 @@ describe("createRunExecutor — run ownership (Hardening 002/003)", { concurrenc
     host = installFakeVscodeHost();
     createRunExecutor = (nodeRequire("../activation/runExecution") as typeof import("../activation/runExecution"))
       .createRunExecutor;
-    listTestsModule = nodeRequire("../core/runner/listTests") as typeof listTestsModule;
-    originalListTests = listTestsModule.listDotnetTestsWithBudget;
   });
 
   beforeEach(() => {
@@ -196,7 +184,6 @@ describe("createRunExecutor — run ownership (Hardening 002/003)", { concurrenc
     host.config = {};
     host.terminalText.length = 0;
     host.onWarning = async () => undefined;
-    listTestsModule.listDotnetTestsWithBudget = async () => ["OrdersFeature.PlaceOrder"];
     events = [];
     startTraceSession((line) => events.push(JSON.parse(line) as TraceEvent));
   });
@@ -205,10 +192,6 @@ describe("createRunExecutor — run ownership (Hardening 002/003)", { concurrenc
     mock.timers.reset();
     resetTraceState();
     fs.rmSync(tempDir, { recursive: true, force: true });
-  });
-
-  after(() => {
-    listTestsModule.listDotnetTestsWithBudget = originalListTests;
   });
 
   describe("V3 pre-start cancellation", () => {
@@ -287,27 +270,23 @@ describe("createRunExecutor — run ownership (Hardening 002/003)", { concurrenc
       assert.strictEqual(h.state.activeRun, newer);
     });
 
-    it("force-unlock during theory enrich: no dotnet test and no history", async () => {
-      const probe = deferred<void>();
-      const h = createHarness({
-        needsTheoryDiscovery: true,
-        enrich: () => probe.promise,
-      });
-
-      const done = h.run();
-      await flushPromises();
-      assert.ok(h.calls.includes("enrichTheoryRows"));
-      assert.strictEqual(h.executions.length, 0);
-      const newer = forceUnlockAndStartNewRun(h.state);
-      const callsBefore = h.calls.length;
-      probe.resolve();
-      await done;
-
-      assert.strictEqual(h.executions.length, 0);
-      assert.strictEqual(h.feedback.length, 0);
-      assert.ok(!h.calls.includes("persistHistory"));
-      assert.deepStrictEqual(h.calls.slice(callsBefore), []);
-      assert.strictEqual(h.state.activeRun, newer);
+    it("an outline without Examples does not wait for list-tests", async () => {
+      const outline: ScenarioInfo = {
+        name: "Pay",
+        tags: [],
+        line: 4,
+        isOutline: true,
+        stepParams: ["amount"],
+      };
+      const feature = featureIn(tempDir);
+      feature.scenarios = [outline];
+      const h = createHarness({ domains: [{ name: "Orders", features: [feature] }] });
+      await h.run({ kind: "scenario", feature, scenario: outline });
+      assert.strictEqual(h.executions.length, 1);
+      assert.deepStrictEqual(h.executions[0]?.timing?.listTests, [
+        { kind: "list-tests", status: "not-applicable" },
+      ]);
+      assert.strictEqual(h.calls.includes("enrichTheoryRows"), false);
     });
   });
 
@@ -421,14 +400,8 @@ describe("createRunExecutor — run ownership (Hardening 002/003)", { concurrenc
     it("records not-applicable for a filtered command and does not call list-tests", async () => {
       resetTraceState();
       assert.strictEqual(isTraceEnabled(), false);
-      let listed = 0;
-      listTestsModule.listDotnetTestsWithBudget = async () => {
-        listed += 1;
-        return ["OrdersFeature.PlaceOrder"];
-      };
       const h = createHarness();
       await h.run();
-      assert.strictEqual(listed, 0);
       assert.strictEqual(h.executions.length, 1);
       assert.deepStrictEqual(h.executions[0]?.timing?.listTests, [
         { kind: "list-tests", status: "not-applicable" },
@@ -437,37 +410,11 @@ describe("createRunExecutor — run ownership (Hardening 002/003)", { concurrenc
     });
 
     it("records not-applicable for Run All", async () => {
-      let listed = 0;
-      listTestsModule.listDotnetTestsWithBudget = async () => {
-        listed += 1;
-        return [];
-      };
       const h = createHarness();
       await h.run({ kind: "all" });
-      assert.strictEqual(listed, 0);
       assert.deepStrictEqual(h.executions[0]?.timing?.listTests, [
         { kind: "list-tests", status: "not-applicable" },
       ]);
-    });
-
-    it("records one measured wait when theory enrichment still runs", async () => {
-      let listed = 0;
-      listTestsModule.listDotnetTestsWithBudget = async () => {
-        listed += 1;
-        return ["OrdersFeature.PlaceOrder"];
-      };
-      const h = createHarness({ needsTheoryDiscovery: true });
-      const feature = featureIn(tempDir);
-      await h.run({ kind: "scenario", feature, scenario });
-      assert.strictEqual(listed, 0);
-      assert.deepStrictEqual(
-        h.calls.filter((name) => name === "enrichTheoryRows"),
-        ["enrichTheoryRows"],
-      );
-      const waits = h.executions[0]?.timing?.listTests ?? [];
-      assert.strictEqual(waits.length, 1);
-      assert.strictEqual(waits[0]?.kind, "list-tests");
-      assert.strictEqual(waits[0]?.status, "measured");
     });
   });
 
@@ -557,11 +504,6 @@ describe("createRunExecutor — run ownership (Hardening 002/003)", { concurrenc
           ],
         },
       ];
-      let listed = 0;
-      listTestsModule.listDotnetTestsWithBudget = async () => {
-        listed += 1;
-        return [];
-      };
       const h = createHarness({ domains });
       for (const plan of plans) {
         await h.run(plan.targets.length === 1 ? plan.targets[0] : plan.targets);
@@ -571,7 +513,6 @@ describe("createRunExecutor — run ownership (Hardening 002/003)", { concurrenc
           { kind: "list-tests", status: "not-applicable" },
         ]);
       }
-      assert.strictEqual(listed, 0);
     });
   });
 

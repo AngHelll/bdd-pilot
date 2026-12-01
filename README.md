@@ -51,7 +51,7 @@ Pilot works **alongside** Test Explorer, not instead of it: Test Explorer for un
 
 ### Run what you click
 
-- **Tree view** grouped by domain (`Features/` folders) or by `@tag`, with pass / fail / skip and duration on every row. Clicking an example row opens that Examples line.
+- **Tree view** grouped by domain (`Features/` folders) or by `@tag`, with pass / fail / skip and duration on every row. Outline rows are the Examples table written in the feature file. An outline tooltip describes that table and how many retained runs still match it. A row tooltip shows that row and its compatible history. Clicking an example row opens that Examples line.
 - **CodeLens** Run / Debug above each Feature, Scenario, and Scenario Outline example row.
 - **Native Test Explorer** integration with Run and Debug profiles.
 - **Search** the tree by name, tag, or path, then **Run filtered**.
@@ -81,7 +81,7 @@ Optional `config/.env.<stage>` files are merged into the test process **in memor
 
 - **Copy Failure Context for AI** puts a structured, sanitized markdown summary of the last failed run on the clipboard. There is no embedded LLM.
 - **Agent mode (MCP):** on VS Code 1.101+ and Cursor, the extension registers a **BDD Pilot** MCP server automatically. Tools:
-  - `pilot_discover_bdd` — map features and scenarios
+  - `pilot_discover_bdd` — map features and scenarios. `enrich` and `testTarget` are still accepted. They do not list tests, they do not add inferred Examples, and the result does not include `enriched` or `executableTestCount`. Discover without `enrich` is unchanged.
   - `pilot_build_filter` — `filter` is the VSTest clause for a tag, feature, or scenario. `runner` and `mtp` describe the strategy when the observed runner is Microsoft Testing Platform
   - `pilot_failure_context` — read the last failure (Pilot writes `TestResults/bdd-pilot-last-failure.json` after a failed run)
 

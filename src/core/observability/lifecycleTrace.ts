@@ -45,7 +45,6 @@ const signalMetaMap = new WeakMap<AbortSignal, AbortTraceMeta>();
 const processBySignal = new WeakMap<AbortSignal, string>();
 const liveProcesses = new Map<string, LiveProcessInfo>();
 const presentationCounts = new Map<string, number>();
-let enrichInflight = 0;
 let ambientOperationId: string | undefined;
 let resultContext: ResultTraceContext | undefined;
 let discoveryCause = "refresh";
@@ -81,7 +80,6 @@ export function resetTraceState(): void {
   serials.clear();
   presentationCounts.clear();
   liveProcesses.clear();
-  enrichInflight = 0;
   discoveryCause = "refresh";
 }
 
@@ -201,22 +199,6 @@ export function flushPresentation(fields?: Record<string, unknown>): void {
   }
   presentationCounts.clear();
   trace("presentation.flush", { counts, ...fields });
-}
-
-export function beginEnrichObservation(): { overlapping: boolean } {
-  if (!enabled) {
-    return { overlapping: false };
-  }
-  const overlapping = enrichInflight > 0;
-  enrichInflight += 1;
-  return { overlapping };
-}
-
-export function endEnrichObservation(): void {
-  if (!enabled) {
-    return;
-  }
-  enrichInflight = Math.max(0, enrichInflight - 1);
 }
 
 export function noteProcessStart(

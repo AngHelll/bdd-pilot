@@ -5,7 +5,6 @@ import * as path from "path";
 import { describe, it } from "node:test";
 import { MODE_PROFILES } from "../core/config/types";
 import { buildArgs } from "../core/runner/dotnetTest";
-import { buildListTestsArgs } from "../core/runner/listTests";
 import { readTestRunner, resolveTestRunner } from "../core/runner/testRunner";
 
 const base = {
@@ -188,18 +187,5 @@ describe("MTP buildArgs", () => {
     const ci = buildArgs({ ...base, mode: MODE_PROFILES.ci });
     assert.deepStrictEqual(debug, parallel);
     assert.deepStrictEqual(parallel, ci);
-  });
-});
-
-describe("MTP list-tests", () => {
-  it("does not send --list-tests, so the listed=0 probe is not a false block", () => {
-    const args = buildListTestsArgs({
-      dotnetPath: "dotnet",
-      projectDir: "/proj/mtp",
-      testTarget: "MtpBdd.csproj",
-      runner: "mtp",
-    });
-    assert.deepStrictEqual(args, ["test"]);
-    assert.ok(!args.includes("--list-tests"));
   });
 });

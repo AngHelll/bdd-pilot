@@ -156,6 +156,9 @@ export function scenarioHistoryKey(featurePath: string, scenarioLine: number, sc
   return `${featurePath}::${scenarioLine}::${scenarioName}`;
 }
 
+/** Retained runs. `trimHistory` is the only cut, and it stays at this limit. */
+export const RUN_HISTORY_LIMIT = 50;
+
 /** Keeps the most recent `max` entries. */
 export function trimHistory(entries: RunHistoryEntry[], max: number): RunHistoryEntry[] {
   if (entries.length <= max) {

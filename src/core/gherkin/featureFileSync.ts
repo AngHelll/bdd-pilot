@@ -1,15 +1,12 @@
 import * as fs from "fs";
 import * as path from "path";
 import { groupByDomain } from "./grouping";
-import { DomainGroup, FeatureInfo, OutlineExample, ScenarioInfo } from "./model";
+import { DomainGroup, ExampleBlock, FeatureInfo, OutlineExample, ScenarioInfo } from "./model";
 import { parseFeature } from "./parser";
-import { scenarioNeedsTheoryDiscovery } from "./theoryExamples";
 import { isTraceEnabled, trace } from "../observability/lifecycleTrace";
 
 /** Coalesce auto-save of the same feature before touching the tree. */
 export const FEATURE_SAVE_REFRESH_DEBOUNCE_MS = 300;
-
-export type TheoryEnrichAction = "skip" | "reapply" | "spawn" | "defer";
 
 export function normalizeFeaturePath(filePath: string): string {
   return path.normalize(filePath).replace(/\\/g, "/");
@@ -24,44 +21,13 @@ export function isFeatureFileInProject(projectDir: string, filePath: string): bo
   return relative !== "" && !relative.startsWith("..") && !path.isAbsolute(relative);
 }
 
-/** Structural identity of the file as parsed. Inferred theory rows are not part of it. */
+/** Structural identity of the parsed file, including declared Examples blocks and cells. */
 export function featureFileKey(feature: FeatureInfo): string {
-  const lines = [feature.name, feature.tags.join(",")];
+  const lines = [feature.name, feature.tags.join(","), feature.ruleTagsUnsupported ? "rule-tags" : ""];
   for (const scenario of feature.scenarios) {
     lines.push(scenarioFileKey(scenario));
   }
   return lines.join("\n");
-}
-
-/**
- * Identity of the scenarios that still need `list-tests`.
- * Undefined when every scenario already has an Examples table or no parameters.
- */
-export function theoryDiscoveryKey(feature: FeatureInfo): string | undefined {
-  const parts: string[] = [];
-  for (const scenario of feature.scenarios) {
-    if (!scenarioNeedsTheoryDiscovery(scenario)) {
-      continue;
-    }
-    const params = (scenario.stepParams ?? []).join(",");
-    parts.push(
-      `${scenario.line}|${scenario.name}|${scenario.isOutline ? "1" : "0"}|${params}`,
-    );
-  }
-  return parts.length > 0 ? parts.join("\n") : undefined;
-}
-
-export function theoryDiscoveryKeys(domains: DomainGroup[]): Map<string, string> {
-  const keys = new Map<string, string>();
-  for (const domain of domains) {
-    for (const feature of domain.features) {
-      const key = theoryDiscoveryKey(feature);
-      if (key) {
-        keys.set(normalizeFeaturePath(feature.filePath), key);
-      }
-    }
-  }
-  return keys;
 }
 
 export function indexFeatureFileKeys(domains: DomainGroup[]): Map<string, string> {
@@ -148,21 +114,6 @@ export function renameSavedFeature(
   return { domains: groupByDomain(features), fileKeys: nextKeys, changed: true };
 }
 
-export function resolveTheoryEnrichAction(
-  feature: FeatureInfo,
-  cache: { names: string[] | undefined; key: string | undefined },
-  runActive: boolean,
-): TheoryEnrichAction {
-  const key = theoryDiscoveryKey(feature);
-  if (!key) {
-    return "skip";
-  }
-  if (cache.key === key && cache.names !== undefined) {
-    return "reapply";
-  }
-  return runActive ? "defer" : "spawn";
-}
-
 export interface FeatureFileSyncDeps {
   getProjectDir: () => string | undefined;
   isRunActive: () => boolean;
@@ -170,8 +121,6 @@ export interface FeatureFileSyncDeps {
   removeFeature: (filePath: string) => boolean;
   renameFeature: (oldPath: string, newPath: string) => boolean;
   refreshManaged: () => void;
-  reapplyTheory: (names: string[]) => Promise<boolean>;
-  scheduleEnrich: () => void;
   readFeatureText?: (filePath: string) => string | undefined;
   setTimer?: (fn: () => void, ms: number) => unknown;
   clearTimer?: (handle: unknown) => void;
@@ -181,17 +130,13 @@ export interface FeatureFileSync {
   onSaved(filePath: string, text: string): void;
   onDeleted(paths: string[]): void;
   onRenamed(moves: Array<{ oldPath: string; newPath: string }>): void;
-  flushDeferredEnrich(): void;
+  /** Drops a coalesced save that has not been applied yet. */
   invalidateTheoryCache(): void;
-  noteTheoryList(names: string[], keys: ReadonlyMap<string, string>): void;
   dispose(): void;
 }
 
 export function createFeatureFileSync(deps: FeatureFileSyncDeps): FeatureFileSync {
-  const theoryKeys = new Map<string, string>();
   const pending = new Map<string, { filePath: string; text: string }>();
-  let listedNames: string[] | undefined;
-  let enrichDeferred = false;
   let timer: unknown;
 
   const setTimer =
@@ -214,82 +159,21 @@ export function createFeatureFileSync(deps: FeatureFileSyncDeps): FeatureFileSyn
     }, FEATURE_SAVE_REFRESH_DEBOUNCE_MS);
   };
 
-  const applyText = (
-    filePath: string,
-    text: string,
-  ): { changed: boolean; action: TheoryEnrichAction } => {
+  const applyText = (filePath: string, text: string): boolean => {
     const projectDir = deps.getProjectDir();
     if (!projectDir || !isFeatureFileInProject(projectDir, filePath)) {
-      return { changed: false, action: "skip" };
+      return false;
     }
-    const feature = parseFeature(filePath, text);
-    const changed = deps.applySavedFeature(feature);
-    if (!changed) {
-      return { changed: false, action: "skip" };
-    }
-    const pathKey = normalizeFeaturePath(filePath);
-    const action = resolveTheoryEnrichAction(
-      feature,
-      { names: listedNames, key: theoryKeys.get(pathKey) },
-      deps.isRunActive(),
-    );
-    if (action === "skip") {
-      theoryKeys.delete(pathKey);
-    }
-    return { changed: true, action };
-  };
-
-  const finishBatch = (
-    changedAny: boolean,
-    sawReapply: boolean,
-    sawSpawn: boolean,
-  ): void => {
-    if (sawSpawn) {
-      if (changedAny) {
-        deps.refreshManaged();
-      }
-      deps.scheduleEnrich();
-      return;
-    }
-    if (sawReapply && listedNames) {
-      void deps.reapplyTheory(listedNames).then(
-        () => {
-          if (changedAny) {
-            deps.refreshManaged();
-          }
-        },
-        () => {
-          if (changedAny) {
-            deps.refreshManaged();
-          }
-        },
-      );
-      return;
-    }
-    if (changedAny) {
-      deps.refreshManaged();
-    }
+    return deps.applySavedFeature(parseFeature(filePath, text));
   };
 
   const flushPending = (): void => {
     const batch = [...pending.values()];
     pending.clear();
     let changedAny = false;
-    let sawReapply = false;
-    let sawSpawn = false;
-    let sawDefer = false;
     for (const { filePath, text } of batch) {
-      const result = applyText(filePath, text);
-      if (result.changed) {
+      if (applyText(filePath, text)) {
         changedAny = true;
-      }
-      if (result.action === "reapply") {
-        sawReapply = true;
-      } else if (result.action === "spawn") {
-        sawSpawn = true;
-      } else if (result.action === "defer") {
-        enrichDeferred = true;
-        sawDefer = true;
       }
     }
     if (isTraceEnabled()) {
@@ -298,13 +182,12 @@ export function createFeatureFileSync(deps: FeatureFileSyncDeps): FeatureFileSyn
         kind: "incremental",
         files: batch.length,
         changed: changedAny,
-        reapply: sawReapply,
-        spawn: sawSpawn,
-        deferred: sawDefer,
         runActive: deps.isRunActive(),
       });
     }
-    finishBatch(changedAny, sawReapply, sawSpawn);
+    if (changedAny) {
+      deps.refreshManaged();
+    }
   };
 
   return {
@@ -336,7 +219,6 @@ export function createFeatureFileSync(deps: FeatureFileSyncDeps): FeatureFileSyn
       for (const filePath of paths) {
         const pathKey = normalizeFeaturePath(filePath);
         pending.delete(pathKey);
-        theoryKeys.delete(pathKey);
         if (deps.removeFeature(filePath)) {
           changed = true;
         }
@@ -360,8 +242,6 @@ export function createFeatureFileSync(deps: FeatureFileSyncDeps): FeatureFileSyn
         return;
       }
       let changed = false;
-      let sawReapply = false;
-      let sawSpawn = false;
       for (const move of moves) {
         const featureMove =
           move.oldPath.toLowerCase().endsWith(".feature") ||
@@ -373,8 +253,6 @@ export function createFeatureFileSync(deps: FeatureFileSyncDeps): FeatureFileSyn
         const newKey = normalizeFeaturePath(move.newPath);
         const queued = pending.get(oldKey);
         pending.delete(oldKey);
-        const cachedKey = theoryKeys.get(oldKey);
-        theoryKeys.delete(oldKey);
 
         const newInside = isFeatureFileInProject(projectDir, move.newPath);
         if (!newInside) {
@@ -384,9 +262,6 @@ export function createFeatureFileSync(deps: FeatureFileSyncDeps): FeatureFileSyn
           continue;
         }
         if (deps.renameFeature(move.oldPath, move.newPath)) {
-          if (cachedKey) {
-            theoryKeys.set(newKey, cachedKey);
-          }
           if (queued !== undefined) {
             pending.set(newKey, { filePath: move.newPath, text: queued.text });
             arm();
@@ -398,54 +273,26 @@ export function createFeatureFileSync(deps: FeatureFileSyncDeps): FeatureFileSyn
         if (text === undefined) {
           continue;
         }
-        const result = applyText(move.newPath, text);
-        if (result.changed) {
+        if (applyText(move.newPath, text)) {
           changed = true;
         }
-        if (result.action === "reapply") {
-          sawReapply = true;
-        } else if (result.action === "spawn") {
-          sawSpawn = true;
-        } else if (result.action === "defer") {
-          enrichDeferred = true;
-        }
       }
-      finishBatch(changed, sawReapply, sawSpawn);
-    },
-
-    flushDeferredEnrich(): void {
-      if (!enrichDeferred || deps.isRunActive()) {
-        return;
+      if (changed) {
+        deps.refreshManaged();
       }
-      enrichDeferred = false;
-      if (isTraceEnabled()) {
-        trace("enrich.deferred.flush", { cause: "run-released" });
-      }
-      deps.scheduleEnrich();
     },
 
     invalidateTheoryCache(): void {
-      if (isTraceEnabled() && (pending.size > 0 || enrichDeferred)) {
+      if (isTraceEnabled() && pending.size > 0) {
         trace("discovery.sync.dropped", {
           cause: "invalidate",
           files: pending.size,
-          deferred: enrichDeferred,
         });
       }
-      theoryKeys.clear();
-      listedNames = undefined;
-      enrichDeferred = false;
       pending.clear();
       if (timer !== undefined) {
         clearTimer(timer);
         timer = undefined;
-      }
-    },
-
-    noteTheoryList(names: string[], keys: ReadonlyMap<string, string>): void {
-      listedNames = names;
-      for (const [pathKey, key] of keys) {
-        theoryKeys.set(pathKey, key);
       }
     },
 
@@ -461,6 +308,7 @@ export function createFeatureFileSync(deps: FeatureFileSyncDeps): FeatureFileSyn
 
 function scenarioFileKey(scenario: ScenarioInfo): string {
   const examples = (scenario.examples ?? []).map(exampleFileKey).join(";");
+  const blocks = (scenario.exampleBlocks ?? []).map(blockFileKey).join(";");
   const params = (scenario.stepParams ?? []).join(",");
   return [
     scenario.line,
@@ -468,13 +316,20 @@ function scenarioFileKey(scenario: ScenarioInfo): string {
     scenario.isOutline ? "1" : "0",
     scenario.tags.join(","),
     params,
+    blocks,
     examples,
   ].join("|");
+}
+
+function blockFileKey(block: ExampleBlock): string {
+  return [block.index, block.title ?? "", block.tags.join(","), block.headers.join(",")].join("~");
 }
 
 function exampleFileKey(example: OutlineExample): string {
   return [
     example.rowIndex,
+    example.blockIndex ?? "",
+    example.declaredCellCount ?? "",
     example.line,
     example.label,
     example.headers.join(","),

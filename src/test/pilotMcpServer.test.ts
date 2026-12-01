@@ -44,17 +44,17 @@ describe("pilot-mcp-lib", () => {
     assert.ok(result.structuredContent.tags.some((entry: { tag: string }) => entry.tag === "smoke"));
   });
 
-  it("discovers with enrich when list-tests succeeds via CLI", () => {
+  it("accepts enrich and does not infer Examples", () => {
     const result = handleDiscoverBdd(
       { projectDir: SAMPLE, enrich: true },
       ROOT,
     );
     assert.strictEqual(result.ok, true);
-    if (result.structuredContent.enriched) {
-      assert.ok(typeof result.structuredContent.executableTestCount === "number");
-    } else if (result.structuredContent.listTestsWarnings) {
-      assert.ok(result.structuredContent.listTestsWarnings.length >= 1);
-    }
+    assert.strictEqual(result.structuredContent.enriched, undefined);
+    assert.strictEqual(result.structuredContent.executableTestCount, undefined);
+    assert.ok(result.structuredContent.listTestsWarnings.length >= 1);
+    assert.match(String(result.structuredContent.listTestsWarnings[0]), /does not infer Examples/);
+    assert.ok(!JSON.stringify(result.structuredContent).includes('"values"'));
   });
 
   it("builds Category=smoke filter", () => {

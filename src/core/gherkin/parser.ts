@@ -1,4 +1,4 @@
-import { FeatureInfo, OutlineExample, ScenarioInfo } from "./model";
+import { ExampleBlock, ExampleParseLoss, FeatureInfo, OutlineExample, ScenarioInfo } from "./model";
 import { extractStepParams } from "./stepParams";
 
 const FEATURE_RE = /^\s*(?:Feature|Característica|Funcionalidad)\s*:\s*(.*)$/i;
@@ -7,6 +7,7 @@ const OUTLINE_RE =
   /^\s*(?:Scenario Outline|Scenario Template|Esquema del escenario)\s*:\s*(.*)$/i;
 const EXAMPLES_RE =
   /^\s*(?:Examples|Scenarios|Ejemplos|Escenarios)\s*:\s*(.*)?$/i;
+const RULE_RE = /^\s*(?:Rule|Regla)\s*:/i;
 const TAG_RE = /(^|\s)@[^\s@]+/g;
 
 interface OutlineParseState {
@@ -16,6 +17,8 @@ interface OutlineParseState {
   headers: string[] | null;
   /** Tags consumed from the line immediately above the current Examples block. */
   blockTags: string[];
+  /** Index of the Examples block currently being read. */
+  blockIndex: number;
   stepLines: string[];
 }
 
@@ -79,6 +82,10 @@ export function parseFeature(filePath: string, content: string): FeatureInfo {
       continue;
     }
 
+    if (RULE_RE.test(raw)) {
+      feature.ruleTagsUnsupported = true;
+    }
+
     const featureMatch = FEATURE_RE.exec(raw);
     if (featureMatch && !featureSeen) {
       feature.name = featureMatch[1].trim();
@@ -102,6 +109,7 @@ export function parseFeature(filePath: string, content: string): FeatureInfo {
         readingExamples: false,
         headers: null,
         blockTags: [],
+        blockIndex: -1,
         stepLines: activeStepLines,
       };
       continue;
@@ -128,12 +136,10 @@ export function parseFeature(filePath: string, content: string): FeatureInfo {
     if (outlineState && EXAMPLES_RE.test(line)) {
       outlineState.blockTags = pendingTags;
       pendingTags = [];
-      outlineState.readingExamples = true;
-      outlineState.headers = null;
       const inline = EXAMPLES_RE.exec(line)?.[1]?.trim();
-      if (inline && inline.includes("|")) {
-        parseExampleRow(outlineState, inline, i + 1);
-      }
+      const inlineTable = inline && inline.includes("|") ? inline : undefined;
+      const title = inline && !inline.includes("|") ? inline : undefined;
+      openExamplesBlock(outlineState, title, i + 1, inlineTable);
       continue;
     }
 
@@ -161,33 +167,110 @@ export function parseFeature(filePath: string, content: string): FeatureInfo {
   return feature;
 }
 
+function openExamplesBlock(
+  state: OutlineParseState,
+  title: string | undefined,
+  lineNumber: number,
+  inlineTable: string | undefined,
+): void {
+  const index = state.scenario.exampleBlocks?.length ?? 0;
+  const block: ExampleBlock = {
+    index,
+    tags: [...state.blockTags],
+    headers: [],
+  };
+  if (title) {
+    block.title = title;
+  }
+  if (!state.scenario.exampleBlocks) {
+    state.scenario.exampleBlocks = [];
+  }
+  state.scenario.exampleBlocks.push(block);
+  state.blockIndex = index;
+  state.readingExamples = true;
+  state.headers = null;
+  if (inlineTable) {
+    parseExampleRow(state, inlineTable, lineNumber);
+  }
+}
+
 function parseExampleRow(state: OutlineParseState, line: string, lineNumber: number): void {
   const cells = parseTableRow(line);
   if (cells.length === 0) {
     return;
   }
 
+  const block = state.scenario.exampleBlocks?.[state.blockIndex];
   if (!state.headers) {
     state.headers = cells;
+    if (block) {
+      block.headers = [...cells];
+    }
+    noteDuplicateHeaders(state.scenario, state.blockIndex, cells);
+    noteEscapedPipe(state.scenario, -1, line);
     return;
   }
 
   const headers = state.headers;
-  const values = cells;
+  const declaredCellCount = cells.length;
+  const values = headers.map((_, idx) => cells[idx] ?? "");
   const rowIndex = state.scenario.examples?.length ?? 0;
+  if (declaredCellCount < headers.length) {
+    pushLoss(state.scenario, {
+      kind: "cells-padded",
+      rowIndex,
+      count: headers.length - declaredCellCount,
+    });
+  } else if (declaredCellCount > headers.length) {
+    pushLoss(state.scenario, {
+      kind: "extra-cells-dropped",
+      rowIndex,
+      count: declaredCellCount - headers.length,
+    });
+  }
+  noteEscapedPipe(state.scenario, rowIndex, line);
   const example: OutlineExample = {
     rowIndex,
     line: lineNumber,
     headers: [...headers],
-    values: headers.map((_, idx) => values[idx] ?? ""),
+    values,
     label: buildExampleLabel(headers, values),
     tags: [...state.blockTags],
+    blockIndex: state.blockIndex,
+    declaredCellCount,
   };
 
   if (!state.scenario.examples) {
     state.scenario.examples = [];
   }
   state.scenario.examples.push(example);
+}
+
+function noteDuplicateHeaders(scenario: ScenarioInfo, blockIndex: number, headers: readonly string[]): void {
+  const seen = new Set<string>();
+  const duplicated = new Set<string>();
+  for (const header of headers) {
+    if (seen.has(header)) {
+      duplicated.add(header);
+    }
+    seen.add(header);
+  }
+  for (const header of duplicated) {
+    pushLoss(scenario, { kind: "duplicate-header", blockIndex, header });
+  }
+}
+
+function noteEscapedPipe(scenario: ScenarioInfo, rowIndex: number, rawLine: string): void {
+  if (rawLine.includes("\\|")) {
+    pushLoss(scenario, { kind: "escape-not-decoded", rowIndex });
+  }
+}
+
+function pushLoss(scenario: ScenarioInfo, loss: ExampleParseLoss): void {
+  if (!scenario.parseLosses) {
+    scenario.parseLosses = [];
+  }
+  scenario.parseLosses.push(loss);
 }
 
 export function parseTableRow(line: string): string[] {

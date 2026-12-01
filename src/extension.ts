@@ -24,14 +24,7 @@ import {
   resolveEffectiveRunFlags,
 } from "./core/runner/stageRunFlags";
 import { formatDiagnosticRunFlagsParts } from "./core/runner/runDiagnosticFlags";
-import { listDotnetTestsWithBudget } from "./core/runner/listTests";
-import { readTestRunner } from "./core/runner/testRunner";
-import { DISCOVER_LIST_TIMEOUT_MS } from "./core/runner/discoverTime";
-import {
-  FEATURE_ENRICH_DEBOUNCE_MS,
-  activateEnrichDelayMs,
-} from "./core/runner/activateEnrich";
-import { createFeatureFileSync, theoryDiscoveryKeys } from "./core/gherkin/featureFileSync";
+import { createFeatureFileSync } from "./core/gherkin/featureFileSync";
 import { createBuildOutputWatch } from "./activation/buildOutputWatch";
 import { registerFeatureCodeLens } from "./providers/codeLensProvider";
 import { identityForExecutedTarget } from "./activation/projectIdentity";
@@ -64,13 +57,10 @@ import { HISTORY_KEY } from "./activation/storageKeys";
 import { syncLifecycleTrace } from "./activation/lifecycleTraceSink";
 import {
   ambientOperation,
-  beginEnrichObservation,
   controllerIdOf,
-  endEnrichObservation,
   flushPresentation,
   isTraceEnabled,
   liveProcessSnapshot,
-  nextId,
   noteDiscoveryCause,
   trace,
   trackController,
@@ -120,7 +110,6 @@ export function activate(context: vscode.ExtensionContext): PilotRunApiV1 {
       managedLockOwner = value;
     },
   };
-  let backgroundEnrichAbort: AbortController | undefined;
   let activeLiveProgress: LiveProgressState | undefined;
   let runNotStartedNotice: RunNotStartedNotice | undefined;
   let outputsRemoved = false;
@@ -241,6 +230,8 @@ export function activate(context: vscode.ExtensionContext): PilotRunApiV1 {
     () => localeService.getLocale(),
     buildPilotSummaryFromState,
     onSearchQueryChanged,
+    () => runService.getHistory(),
+    () => identityForExecutedTarget(projectHub.getProjectContext()?.testTarget)?.projectKey,
   );
   const treeView = vscode.window.createTreeView("bddPilot.tests", {
     treeDataProvider: treeProvider,
@@ -285,31 +276,9 @@ export function activate(context: vscode.ExtensionContext): PilotRunApiV1 {
 
   runService.onHistoryChanged(() => persistHistory());
 
-  let enrichTheoryTimer: ReturnType<typeof setTimeout> | undefined;
   // eslint-disable-next-line prefer-const
   let featureSync!: ReturnType<typeof createFeatureFileSync>;
   let onExecutionFeedbackChanged = (): void => {};
-
-  const cancelScheduledEnrich = () => {
-    if (enrichTheoryTimer !== undefined) {
-      clearTimeout(enrichTheoryTimer);
-      enrichTheoryTimer = undefined;
-    }
-  };
-
-  const abortBackgroundEnrich = (cause = "abort"): void => {
-    if (!backgroundEnrichAbort) {
-      return;
-    }
-    if (isTraceEnabled()) {
-      trace("enrich.cancel.requested", {
-        cause,
-        controllerId: controllerIdOf(backgroundEnrichAbort),
-      });
-    }
-    backgroundEnrichAbort.abort();
-    backgroundEnrichAbort = undefined;
-  };
 
   const forceReleaseRunLock = (): void => {
     const current = activeRun;
@@ -321,16 +290,12 @@ export function activate(context: vscode.ExtensionContext): PilotRunApiV1 {
       });
     }
     if (!current) {
-      abortBackgroundEnrich();
-      featureSync.flushDeferredEnrich();
       return;
     }
     // Aborts the lock controller, which is also the process signal for TE/command runs.
     forceReleaseOwnedRun(runOwnership);
     clearActiveLiveProgress();
     refreshUi();
-    abortBackgroundEnrich();
-    featureSync.flushDeferredEnrich();
   };
 
   const refreshTreeSurfaces = () => {
@@ -341,127 +306,18 @@ export function activate(context: vscode.ExtensionContext): PilotRunApiV1 {
   // eslint-disable-next-line prefer-const
   let managed!: ReturnType<typeof createManagedController>;
 
-  const enrichTheoryRows = async (
-    signal?: AbortSignal,
-    cause = "background",
-    operationId = "",
-  ): Promise<void> => {
-    const tracing = isTraceEnabled();
-    const op = tracing ? operationId || nextId("e") : "";
-    const overlap = tracing ? beginEnrichObservation().overlapping : false;
-    let outcome = "success";
-    let localController: AbortController | undefined;
-    if (tracing) {
-      trace("enrich.start", {
-        operationId: op,
-        cause,
-        overlapping: overlap,
-        signalRole: signal ? "caller" : "background",
-      });
-    }
-    try {
-      const ctx = projectHub.getProjectContext();
-      if (!ctx) {
-        outcome = "skipped";
-        return;
-      }
-      const settings = readSettings();
-      abortBackgroundEnrich("replaced");
-
-      let effectiveSignal = signal;
-      if (!effectiveSignal) {
-        localController = new AbortController();
-        backgroundEnrichAbort = localController;
-        effectiveSignal = localController.signal;
-        if (tracing) {
-          trackController(localController, { operationId: op, role: "enrich" });
-        }
-      }
-
-      const theoryKeysBefore = theoryDiscoveryKeys(treeProvider.getDomains());
-      if (readTestRunner(ctx.projectDir, process.env) === "mtp") {
-        outcome = "skipped";
-        return;
-      }
-      let listedNames: string[] | undefined;
-      try {
-        const enriched = await treeProvider.enrichTheoryRows(
-          () =>
-            listDotnetTestsWithBudget(
-              {
-                dotnetPath: settings.dotnetPath,
-                projectDir: ctx.projectDir,
-                testTarget: ctx.testTarget,
-              },
-              DISCOVER_LIST_TIMEOUT_MS,
-              effectiveSignal,
-            ).then((names) => {
-              listedNames = names;
-              return names;
-            }),
-          effectiveSignal,
-        );
-        if (listedNames) {
-          featureSync.noteTheoryList(listedNames, theoryKeysBefore);
-        }
-        if (enriched) {
-          managed.refresh();
-        } else {
-          outcome = "empty";
-        }
-      } finally {
-        if (localController && backgroundEnrichAbort === localController) {
-          backgroundEnrichAbort = undefined;
-        }
-      }
-    } catch (err) {
-      outcome = signal?.aborted || localController?.signal.aborted ? "cancelled" : "error";
-      throw err;
-    } finally {
-      if (tracing) {
-        endEnrichObservation();
-        trace("enrich.finish", {
-          operationId: op,
-          cause,
-          result: outcome,
-          overlapping: overlap,
-        });
-      }
-    }
-  };
-
-  function refreshAll(immediateEnrich = true, cause = "refresh") {
+  function refreshAll(cause = "refresh") {
     if (isTraceEnabled()) {
       noteDiscoveryCause(cause);
       trace("discovery.refresh.requested", {
         cause,
-        immediateEnrich,
         runActive: !!activeRun || runService.isDebugActive(),
         debugActive: runService.isDebugActive(),
       });
     }
     featureSync.invalidateTheoryCache();
     refreshTreeSurfaces();
-    if (immediateEnrich) {
-      cancelScheduledEnrich();
-      void enrichTheoryRows(undefined, cause);
-    } else {
-      scheduleEnrichTheoryRows(FEATURE_ENRICH_DEBOUNCE_MS, cause);
-    }
   }
-
-  const scheduleEnrichTheoryRows = (delayMs: number = FEATURE_ENRICH_DEBOUNCE_MS, cause = "feature") => {
-    const coalesced = enrichTheoryTimer !== undefined;
-    cancelScheduledEnrich();
-    const operationId = isTraceEnabled() ? nextId("e") : "";
-    if (operationId) {
-      trace("enrich.scheduled", { operationId, delayMs, cause, coalesced });
-    }
-    enrichTheoryTimer = setTimeout(() => {
-      enrichTheoryTimer = undefined;
-      void enrichTheoryRows(undefined, cause, operationId);
-    }, delayMs);
-  };
 
   const refreshUi = () => {
     const ctx = projectHub.getProjectContext();
@@ -699,7 +555,6 @@ export function activate(context: vscode.ExtensionContext): PilotRunApiV1 {
         clearActiveLiveProgress();
         refreshUi();
       }
-      featureSync.flushDeferredEnrich();
     },
     isRunOwner: (owner: AbortController) => ownsRun(runOwnership, owner),
   });
@@ -711,8 +566,6 @@ export function activate(context: vscode.ExtensionContext): PilotRunApiV1 {
     removeFeature: (filePath) => treeProvider.removeFeatureFile(filePath),
     renameFeature: (oldPath, newPath) => treeProvider.renameFeatureFile(oldPath, newPath),
     refreshManaged: () => managed.refresh(),
-    reapplyTheory: (names) => treeProvider.enrichTheoryRows(() => Promise.resolve(names)),
-    scheduleEnrich: () => scheduleEnrichTheoryRows(FEATURE_ENRICH_DEBOUNCE_MS, "feature-save"),
   });
 
   outputWatch = createBuildOutputWatch({
@@ -738,7 +591,6 @@ export function activate(context: vscode.ExtensionContext): PilotRunApiV1 {
     const debugResult = runService.finishDebugSession();
     if (!debugResult) {
       outputWatch.recheck();
-      featureSync.flushDeferredEnrich();
       return;
     }
 
@@ -784,7 +636,6 @@ export function activate(context: vscode.ExtensionContext): PilotRunApiV1 {
 
     outputWatch.recheck();
     refreshUi();
-    featureSync.flushDeferredEnrich();
   };
 
   // eslint-disable-next-line prefer-const
@@ -800,9 +651,6 @@ export function activate(context: vscode.ExtensionContext): PilotRunApiV1 {
     getActiveRun: () => activeRun,
     setActiveRun: (controller) => {
       activeRun = controller;
-      if (!controller) {
-        featureSync.flushDeferredEnrich();
-      }
     },
     clearActiveLiveProgress,
     scheduleProgressSummaryRefresh,
@@ -812,7 +660,6 @@ export function activate(context: vscode.ExtensionContext): PilotRunApiV1 {
     refreshUi,
     getProjectContext: () => projectHub.getProjectContext(),
     selectProject: () => projectHub.selectProject(),
-    enrichTheoryRows,
     applyRunSummaryToTree,
     notifyPostRunFeedback,
     persistHistory,
@@ -855,24 +702,19 @@ export function activate(context: vscode.ExtensionContext): PilotRunApiV1 {
 
   localeService.onDidChangeLocale(() => {
     refreshUi();
-    refreshAll(true, "locale");
+    refreshAll("locale");
     codeLens.refresh();
     dashboard.refreshLocale(localeService.getLocale(), buildDashboardContext());
   });
 
   function bootstrapWorkspace(): void {
     rehydrate.tryRehydrateOutcomes();
-    const delayMs = activateEnrichDelayMs(treeProvider.needsTheoryDiscovery());
-    if (delayMs !== undefined) {
-      scheduleEnrichTheoryRows(delayMs, "activate");
-    }
   }
 
   context.subscriptions.push(
     output,
     localeService,
     statusBar,
-    { dispose: cancelScheduledEnrich },
     { dispose: () => featureSync.dispose() },
     { dispose: () => outputWatch.dispose() },
     treeView,
@@ -901,7 +743,6 @@ export function activate(context: vscode.ExtensionContext): PilotRunApiV1 {
         abortOwnedRun(runOwnership);
       },
       forceReleaseRunLock,
-      abortBackgroundEnrich,
       refreshAll,
       refreshUi,
       onFeatureDocumentSaved: (filePath, text) => featureSync.onSaved(filePath, text),
@@ -910,13 +751,13 @@ export function activate(context: vscode.ExtensionContext): PilotRunApiV1 {
       updateTreeGroupByContext,
       buildDashboardContext,
       executeRun,
+      getProjectContext: () => projectHub.getProjectContext(),
       selectProject: () => projectHub.selectProject(),
       openStatusBarHub: () => projectHub.openStatusBarHub(),
       copyFailureContextForAi,
       copyEffectiveDotnetCommand,
       copyMatchingDebugPack,
       handleDebugSessionEnded,
-      cancelScheduledEnrich,
     }),
   );
 
@@ -945,16 +786,12 @@ export function activate(context: vscode.ExtensionContext): PilotRunApiV1 {
       trace("deactivate.start", {
         runActive: !!activeRun,
         debugActive: runService.isDebugActive(),
-        enrichActive: !!backgroundEnrichAbort,
         runControllerId: activeRun ? controllerIdOf(activeRun) : undefined,
-        enrichControllerId: backgroundEnrichAbort ? controllerIdOf(backgroundEnrichAbort) : undefined,
         live: liveProcessSnapshot(),
       });
     }
-    cancelScheduledEnrich();
     outputWatch.dispose();
     featureSync.dispose();
-    abortBackgroundEnrich("deactivate");
     if (activeRun) {
       if (isTraceEnabled()) {
         trace("cancel.requested", {

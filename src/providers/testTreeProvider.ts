@@ -76,6 +76,7 @@ import {
   tagTreeItemId,
   TagPlacement,
   TREE_ITEM_CONTEXT,
+  outlineWithRowsContextValue,
   visibleExampleItemId,
   visibleScenarioItemId,
 } from "../core/gherkin/treeIdentity";
@@ -96,6 +97,17 @@ import {
 import { readTreeDisplaySettings, readTreeGroupBy, readTreePresentation } from "./treeSettings";
 import { DurationDisplayMode, formatDuration } from "../core/results/durationFormat";
 import { evidencePhrase, StoreEvidence } from "../core/results/resultEvidence";
+import { catalogFeaturePaths } from "../core/results/frozenCatalog";
+import {
+  formatHistoricalOutlineMarkdown,
+  formatHistoricalRowMarkdown,
+  HistoricalOutlineEvidence,
+  HistoricalPaint,
+  openHistoricalPaint,
+  paintOutline,
+} from "../core/results/historicalTheory";
+import { readSourceRevision } from "../core/results/rowIdentity";
+import { RunHistoryEntry } from "../core/results/runHistory";
 import { ReconciliationReport } from "../core/results/reconciliation";
 import { applyVerdictToStore } from "../core/results/reconciliationPaint";
 import { TestOutcome } from "../core/results/trxParser";
@@ -111,7 +123,12 @@ import {
   removeSavedFeature,
   renameSavedFeature,
 } from "../core/gherkin/featureFileSync";
-import { enrichFeaturesWithTheoryTests, scenarioNeedsTheoryDiscovery } from "../core/gherkin/theoryExamples";
+import {
+  censusDeclaredOutline,
+  formatDeclaredOutlineMarkdown,
+  formatDeclaredRowMarkdown,
+  readDeclaredOutline,
+} from "../core/gherkin/theoryKnowledge";
 import {
   formatPilotSummaryDescription,
   formatPilotSummaryFilterTooltip,
@@ -153,6 +170,8 @@ export class TestTreeProvider implements vscode.TreeDataProvider<TreeNode> {
   private searchQuery = "";
   private searchQueryDisplay = "";
   private fileKeys = new Map<string, string>();
+  /** One refresh. Cleared on every tree emit so the next paint reads history and source again. */
+  private historicalPaint: HistoricalPaint | undefined;
 
   constructor(
     private projectDir: () => string | undefined,
@@ -162,9 +181,12 @@ export class TestTreeProvider implements vscode.TreeDataProvider<TreeNode> {
       running: false,
     }),
     private readonly onSearchQueryChanged?: (displayQuery: string) => void,
+    private readonly getHistory: () => readonly RunHistoryEntry[] = () => [],
+    private readonly getProjectKey: () => string | undefined = () => undefined,
   ) {}
 
   private emitTreeData(): void {
+    this.historicalPaint = undefined;
     notePresentation("tree.data");
     this._onDidChangeTreeData.fire(undefined);
   }
@@ -252,6 +274,46 @@ export class TestTreeProvider implements vscode.TreeDataProvider<TreeNode> {
 
   getOutcomeStore(): OutcomeStore {
     return this.outcomeStore;
+  }
+
+  /**
+   * History, project and source revision for the current tree emit.
+   * The next emit drops this object, so a saved feature or a new run is read again.
+   */
+  private currentHistoricalPaint(): HistoricalPaint {
+    if (!this.historicalPaint) {
+      const read = readSourceRevision(catalogFeaturePaths(this.allDomains));
+      this.historicalPaint = openHistoricalPaint({
+        projectKey: this.getProjectKey(),
+        sourceRevision: read.readable ? read.revision : undefined,
+        history: this.getHistory(),
+      });
+    }
+    return this.historicalPaint;
+  }
+
+  private historicalOutline(feature: FeatureInfo, scenario: ScenarioInfo): HistoricalOutlineEvidence | undefined {
+    const outline = readDeclaredOutline(feature, scenario);
+    if (!scenario.isOutline && outline.rows.length === 0) {
+      return undefined;
+    }
+    return paintOutline(this.currentHistoricalPaint(), feature.filePath, outline);
+  }
+
+  private historicalOutlineMarkdown(feature: FeatureInfo, scenario: ScenarioInfo, locale: PilotLocale): string | undefined {
+    const evidence = this.historicalOutline(feature, scenario);
+    return evidence ? formatHistoricalOutlineMarkdown(evidence, locale) : undefined;
+  }
+
+  private historicalRowMarkdown(
+    feature: FeatureInfo,
+    scenario: ScenarioInfo,
+    rowIndex: number,
+    locale: PilotLocale,
+  ): string | undefined {
+    const evidence = this.historicalOutline(feature, scenario);
+    const row = evidence?.rows.find((item) => item.rowIndex === rowIndex);
+    return evidence && row ? formatHistoricalRowMarkdown(evidence, row, locale) : undefined;
   }
 
   /**
@@ -400,32 +462,6 @@ export class TestTreeProvider implements vscode.TreeDataProvider<TreeNode> {
     return groupByTag(this.allDomains);
   }
 
-  /** Fills missing outline rows from `dotnet test --list-tests` when needed. */
-  enrichTheoryRows(listTests: () => Promise<string[]>, signal?: AbortSignal): Promise<boolean> {
-    if (!this.needsTheoryDiscovery()) {
-      return Promise.resolve(false);
-    }
-
-    return listTests()
-      .then((testNames) => {
-        let enriched = 0;
-        for (const domain of this.allDomains) {
-          enriched += enrichFeaturesWithTheoryTests(domain.features, testNames);
-        }
-        if (enriched > 0) {
-          this.applySearch();
-          return true;
-        }
-        return false;
-      })
-      .catch((err) => {
-        if (signal?.aborted) {
-          throw err;
-        }
-        return false;
-      });
-  }
-
   setSearchQuery(query: string): void {
     this.searchQueryDisplay = query.trim();
     this.searchQuery = normalizeSearchQuery(this.searchQueryDisplay);
@@ -498,14 +534,6 @@ export class TestTreeProvider implements vscode.TreeDataProvider<TreeNode> {
       return;
     }
     this.outcomeStore.abandonExclusiveWrite(opened);
-  }
-
-  needsTheoryDiscovery(): boolean {
-    return this.allDomains.some((domain) =>
-      domain.features.some((feature) =>
-        feature.scenarios.some((scenario) => scenarioNeedsTheoryDiscovery(scenario)),
-      ),
-    );
   }
 
   clearResults(): void {
@@ -886,6 +914,8 @@ export class TestTreeProvider implements vscode.TreeDataProvider<TreeNode> {
         skipReasonLabel: skipReason
           ? skipReasonMessage(skipReason, locale)
           : skipReasonLabelForTreeOutcome(outcome, locale),
+        historicalMarkdown: this.historicalOutlineMarkdown(node.feature, node.scenario, locale),
+        declaredMarkdown: outlineTooltipMarkdown(node.feature, node.scenario, locale),
       },
       locale,
     );
@@ -918,7 +948,9 @@ export class TestTreeProvider implements vscode.TreeDataProvider<TreeNode> {
         : leafResultStateLabel(locale, outcome, skipReason),
       hasExamples ? undefined : formatDurationLabel(durationMs, display.durationDisplay),
     );
-    item.contextValue = TREE_ITEM_CONTEXT.scenario;
+    item.contextValue = hasExamples
+      ? outlineWithRowsContextValue(node.scenario)
+      : TREE_ITEM_CONTEXT.scenario;
     item.command = {
       command: "vscode.open",
       title: "Open Feature",
@@ -988,6 +1020,8 @@ export class TestTreeProvider implements vscode.TreeDataProvider<TreeNode> {
           skipReasonLabel: skipReason
             ? skipReasonMessage(skipReason, locale)
             : skipReasonLabelForTreeOutcome(outcome, locale),
+          historicalMarkdown: this.historicalRowMarkdown(node.feature, node.scenario, node.example.rowIndex, locale),
+          declaredMarkdown: rowTooltipMarkdown(node.feature, node.scenario, node.example.rowIndex, locale),
         },
         locale,
       ),
@@ -1209,6 +1243,34 @@ function themeIconFromSpec(spec: TreeLeafIconSpec): vscode.ThemeIcon {
     default:
       return new vscode.ThemeIcon(spec.id);
   }
+}
+
+function outlineTooltipMarkdown(
+  feature: FeatureInfo,
+  scenario: ScenarioInfo,
+  locale: PilotLocale,
+): string | undefined {
+  const outline = readDeclaredOutline(feature, scenario);
+  const hasTable = outline.blocks.length > 0 || outline.rows.length > 0;
+  const hasParams = outline.parameters.length > 0;
+  if (!scenario.isOutline && !hasTable && !hasParams) {
+    return undefined;
+  }
+  return formatDeclaredOutlineMarkdown(outline, censusDeclaredOutline(outline), locale);
+}
+
+function rowTooltipMarkdown(
+  feature: FeatureInfo,
+  scenario: ScenarioInfo,
+  rowIndex: number,
+  locale: PilotLocale,
+): string | undefined {
+  const outline = readDeclaredOutline(feature, scenario);
+  const row = outline.rows.find((item) => item.rowIndex === rowIndex);
+  if (!row) {
+    return undefined;
+  }
+  return formatDeclaredRowMarkdown(outline, censusDeclaredOutline(outline), row, locale);
 }
 
 function applyExperimentalAccessibility(

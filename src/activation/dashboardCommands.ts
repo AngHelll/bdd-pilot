@@ -6,6 +6,7 @@ import {
 import { isExecutionId } from "../core/runner/executionIdentity";
 import { decideHistoryRerun, performRerunDecision, traceRerunRequest } from "../core/runner/rerunDecision";
 import { resolveFlakyFeaturePath } from "../core/results/flakyDashboard";
+import { DeclaredSelectionGate } from "../core/runner/declaredRowSelection";
 import { RunTarget } from "../core/runner/runTarget";
 import { MessageKey } from "../core/i18n";
 import { ExecutionOrigin, RunKind } from "../core/results/runHistory";
@@ -22,6 +23,7 @@ export type ExecuteRunFn = (
     runKind?: RunKind;
     origin?: ExecutionOrigin;
     priorExecutionId?: string;
+    declaredSelection?: DeclaredSelectionGate;
   },
 ) => Promise<void>;
 

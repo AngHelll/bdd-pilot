@@ -4,21 +4,7 @@ import * as fs from "fs";
 import * as os from "os";
 import * as path from "path";
 import { DomainGroup, OutlineExample, ScenarioInfo } from "../core/gherkin/model";
-import {
-  ACTIVATE_ENRICH_IDLE_MS,
-  FEATURE_ENRICH_DEBOUNCE_MS,
-  activateEnrichDelayMs,
-} from "../core/runner/activateEnrich";
 import { estimateTestCount } from "../core/runner/runEstimate";
-
-describe("activateEnrich", () => {
-  it("schedules idle delay only when Theory discovery is needed", () => {
-    assert.strictEqual(activateEnrichDelayMs(false), undefined);
-    assert.strictEqual(activateEnrichDelayMs(true), ACTIVATE_ENRICH_IDLE_MS);
-    assert.ok(ACTIVATE_ENRICH_IDLE_MS >= 500 && ACTIVATE_ENRICH_IDLE_MS <= 1500);
-    assert.strictEqual(FEATURE_ENRICH_DEBOUNCE_MS, 2000);
-  });
-});
 
 describe("runEstimate", () => {
   it("counts scenarios and outline rows", () => {

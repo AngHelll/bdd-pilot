@@ -2,12 +2,11 @@ import * as path from "path";
 import { discoverDomains } from "./discovery";
 import { groupByTag } from "./groupByTag";
 import { scenarioOwnTags } from "./tags";
-import { enrichFeaturesWithTheoryTests } from "./theoryExamples";
 import { DomainGroup } from "./model";
-import { listDotnetTests, ListTestsRequest } from "../runner/listTests";
-import { sanitize } from "../../security/sanitizer";
 
-export const DISCOVER_ENRICH_TIMEOUT_MS = 90_000;
+/** Stable notice when a caller still passes enrich. discover does not list tests. */
+export const DISCOVER_ENRICH_NOTICE =
+  "discover accepts --enrich and does not infer Examples from list-tests";
 
 export interface CliDiscoverExampleReport {
   label: string;
@@ -52,20 +51,16 @@ export interface CliDiscoverReport {
   listTestsWarnings?: string[];
 }
 
-export type ListTestsFn = (req: ListTestsRequest, signal?: AbortSignal) => Promise<string[]>;
-
 export interface BuildCliDiscoverReportOptions {
+  /** Accepted. Does not acquire outline rows and does not add cell values. */
   enrich?: boolean;
+  /** Accepted for callers that still pass a target. discover does not list tests. */
   testTarget?: string;
-  dotnetPath?: string;
-  timeoutMs?: number;
-  listTests?: ListTestsFn;
 }
 
 function serializeDomains(
   absProjectDir: string,
   domains: DomainGroup[],
-  includeExamples: boolean,
 ): Omit<CliDiscoverReport, "enriched" | "executableTestCount" | "listTestsWarnings"> {
   const tagGroups = groupByTag(domains);
   let featureCount = 0;
@@ -90,13 +85,6 @@ function serializeDomains(
           if (scenario.isOutline && scenario.examples && scenario.examples.length > 0) {
             item.exampleCount = scenario.examples.length;
           }
-          if (includeExamples && scenario.examples && scenario.examples.length > 0) {
-            item.examples = scenario.examples.map((example) => ({
-              label: example.label,
-              headers: [...example.headers],
-              values: [...example.values],
-            }));
-          }
           return item;
         }),
       };
@@ -117,27 +105,6 @@ function serializeDomains(
   };
 }
 
-async function runListTestsWithTimeout(
-  req: ListTestsRequest,
-  timeoutMs: number,
-  listTests: ListTestsFn,
-): Promise<{ testNames?: string[]; warning?: string }> {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
-  try {
-    const testNames = await listTests(req, controller.signal);
-    return { testNames };
-  } catch (err) {
-    const raw = err instanceof Error ? err.message : String(err);
-    if (controller.signal.aborted) {
-      return { warning: sanitize(`list-tests timed out after ${timeoutMs}ms`) };
-    }
-    return { warning: sanitize(raw) };
-  } finally {
-    clearTimeout(timer);
-  }
-}
-
 /** Builds the JSON payload for `pilot discover`. */
 export async function buildCliDiscoverReport(
   projectDir: string,
@@ -145,39 +112,12 @@ export async function buildCliDiscoverReport(
 ): Promise<CliDiscoverReport> {
   const absProjectDir = path.resolve(projectDir);
   const domains = discoverDomains(absProjectDir);
-
+  const report = serializeDomains(absProjectDir, domains);
   if (!options?.enrich) {
-    return serializeDomains(absProjectDir, domains, false);
+    return report;
   }
-
-  const listTests = options.listTests ?? listDotnetTests;
-  const timeoutMs = options.timeoutMs ?? DISCOVER_ENRICH_TIMEOUT_MS;
-  const { testNames, warning } = await runListTestsWithTimeout(
-    {
-      dotnetPath: options.dotnetPath ?? "dotnet",
-      projectDir: absProjectDir,
-      testTarget: options.testTarget,
-    },
-    timeoutMs,
-    listTests,
-  );
-
-  const warnings = warning ? [warning] : [];
-  if (!testNames) {
-    return {
-      ...serializeDomains(absProjectDir, domains, false),
-      listTestsWarnings: warnings,
-    };
-  }
-
-  for (const domain of domains) {
-    enrichFeaturesWithTheoryTests(domain.features, testNames);
-  }
-
   return {
-    ...serializeDomains(absProjectDir, domains, true),
-    enriched: true,
-    executableTestCount: testNames.length,
-    listTestsWarnings: warnings.length > 0 ? warnings : undefined,
+    ...report,
+    listTestsWarnings: [DISCOVER_ENRICH_NOTICE],
   };
 }

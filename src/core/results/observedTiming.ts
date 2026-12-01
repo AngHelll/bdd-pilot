@@ -82,19 +82,6 @@ export function intervalFromMonotonicWait(kind: IntervalKind, start: number, end
   return { kind, status: "measured", durationMs: Math.round(end - start) };
 }
 
-export async function measureAwaitedListTests(
-  bag: InvocationTiming,
-  run: () => Promise<unknown>,
-  now: () => number = () => performance.now(),
-): Promise<void> {
-  const start = now();
-  try {
-    await run();
-  } finally {
-    bag.listTests.push(intervalFromMonotonicWait("list-tests", start, now()));
-  }
-}
-
 /** Records that this invocation did not await list-tests. Does not invent a measured zero. */
 export function ensureListTestsRecorded(bag: InvocationTiming): void {
   if (!bag.listTests.some((interval) => interval.kind === "list-tests")) {

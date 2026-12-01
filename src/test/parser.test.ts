@@ -240,6 +240,57 @@ describe("gherkin parser", () => {
     assert.deepStrictEqual(unrelated.tags, ["owned"]);
     assert.ok(!effectiveScenarioTags(feature, outline).includes("smoke"));
     assert.ok(!effectiveScenarioTags(feature, unrelated).includes("smoke"));
+    assert.deepStrictEqual(
+      outline.exampleBlocks?.map((block) => block.index),
+      [0, 1, 2],
+    );
+    assert.deepStrictEqual(rows.map((row) => row.blockIndex), [0, 1, 2]);
+    assert.deepStrictEqual(rows.map((row) => row.declaredCellCount), [1, 1, 1]);
+  });
+
+  it("keeps a declared Examples block that has no data rows", () => {
+    const feature = parseFeature(
+      "/x/EmptyBlock.feature",
+      ["Feature: Empty", "  Scenario Outline: Sum", "    Then <a>", "    Examples: none yet", "  Scenario: After"].join(
+        "\n",
+      ),
+    );
+    const outline = feature.scenarios[0];
+    assert.strictEqual(outline.examples, undefined);
+    assert.strictEqual(outline.exampleBlocks?.length, 1);
+    assert.strictEqual(outline.exampleBlocks?.[0].title, "none yet");
+    assert.deepStrictEqual(outline.exampleBlocks?.[0].headers, []);
+  });
+
+  it("records padding, dropped cells, duplicate headers, and escaped pipes", () => {
+    const feature = parseFeature(
+      "/x/Losses.feature",
+      [
+        "Feature: Losses",
+        "  @slow",
+        "  Rule: ignored",
+        "    Scenario Outline: Sum",
+        "      Then <a>",
+        "      Examples:",
+        "        | a | a |",
+        "        | 1 | 2 | extra |",
+        "        | 3 |",
+        "        | a\\|b | c |",
+      ].join("\n"),
+    );
+    const outline = feature.scenarios[0];
+    assert.strictEqual(feature.ruleTagsUnsupported, true);
+    assert.strictEqual(outline.tags.length, 0);
+    assert.deepStrictEqual(outline.examples?.[0].values, ["1", "2"]);
+    assert.strictEqual(outline.examples?.[0].declaredCellCount, 3);
+    assert.deepStrictEqual(outline.examples?.[1].values, ["3", ""]);
+    assert.strictEqual(outline.examples?.[1].declaredCellCount, 1);
+    assert.deepStrictEqual(outline.examples?.[2].values, ["a\\", "b"]);
+    const kinds = (outline.parseLosses ?? []).map((loss) => loss.kind);
+    assert.ok(kinds.includes("duplicate-header"));
+    assert.ok(kinds.includes("extra-cells-dropped"));
+    assert.ok(kinds.includes("cells-padded"));
+    assert.ok(kinds.includes("escape-not-decoded"));
   });
 });
 

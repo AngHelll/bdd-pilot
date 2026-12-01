@@ -98,6 +98,7 @@ import {
   RunHistoryEntry,
   RunKind,
   ScenarioRunRecord,
+  RUN_HISTORY_LIMIT,
   trimHistory,
 } from "../core/results/runHistory";
 import {
@@ -205,8 +206,6 @@ export interface DebugSessionResult {
 }
 
 export const BDD_PILOT_DEBUG_SESSION_NAME = "BDD Pilot Debug";
-
-const HISTORY_MAX = 50;
 
 interface PendingDebugSession {
   context: OpenExecutionContext;
@@ -854,7 +853,7 @@ export class RunService {
     if (seal.kind === "recorded") {
       historyEntry = toHistoryEntry(seal.record);
       this.history.push(historyEntry);
-      this.history = trimHistory(this.history, HISTORY_MAX);
+      this.history = trimHistory(this.history, RUN_HISTORY_LIMIT);
       this._onHistory.fire(this.history);
       this.traceHistory(input.req, historyEntry);
       this.projectRecorded(seal.record, input.req, {

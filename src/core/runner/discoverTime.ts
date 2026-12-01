@@ -1,6 +1,3 @@
-/** Budget for theory-row `list-tests`. The execution path does not list tests. */
-export const DISCOVER_LIST_TIMEOUT_MS = 15_000;
-
 /**
  * Terminal line when the Gherkin scope has nothing to run.
  * No `list-tests` process is involved.

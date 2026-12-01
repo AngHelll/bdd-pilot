@@ -1,5 +1,6 @@
 import { PilotLocale, t } from "../i18n";
 import { formatDurationTooltip } from "../results/durationFormat";
+import { escapeTooltipText, limitTooltipMarkdown } from "./theoryKnowledge";
 
 /** How tags appear in the tree view description (muted text to the right of the label). */
 export type TagDisplayMode = "hidden" | "count" | "compact" | "full";
@@ -75,7 +76,7 @@ export function formatTagsMarkdown(tags: readonly string[]): string {
   if (tags.length === 0) {
     return "_none_";
   }
-  return tags.map((t) => `\`@${t}\``).join(" ");
+  return tags.map((tag) => `\`@${escapeTooltipText(tag)}\``).join(" ");
 }
 
 export interface ScenarioTooltipParts {
@@ -98,6 +99,10 @@ export interface ScenarioTooltipParts {
   exampleRowLabel?: string;
   /** Tags on this Examples row. They are not scenario tags. */
   exampleTags?: readonly string[];
+  /** Preformatted historical-theory section. Already localized. No cell values. */
+  historicalMarkdown?: string;
+  /** Preformatted declared-theory section. Already escaped. */
+  declaredMarkdown?: string;
 }
 
 /**
@@ -111,7 +116,7 @@ export function treeLeafNavigationLine(scenarioLine: number, exampleLine?: numbe
 
 /** Multi-line tooltip content (Markdown). Full tag lists live here, not in the label. */
 export function buildScenarioTooltipMarkdown(parts: ScenarioTooltipParts, locale: PilotLocale): string {
-  const lines: string[] = [`**${parts.scenarioName}**`, ""];
+  const lines: string[] = [`**${escapeTooltipText(parts.scenarioName)}**`, ""];
 
   if (parts.isOutline) {
     lines.push("_Scenario Outline_", "");
@@ -120,8 +125,8 @@ export function buildScenarioTooltipMarkdown(parts: ScenarioTooltipParts, locale
     }
   }
 
-  lines.push(`Feature: ${parts.featureName}`);
-  lines.push(`File: \`${parts.fileName}\` · line ${parts.line}`);
+  lines.push(`Feature: ${escapeTooltipText(parts.featureName)}`);
+  lines.push(`File: \`${escapeTooltipText(parts.fileName)}\` · line ${parts.line}`);
 
   if (parts.featureTags.length > 0) {
     lines.push("", `Feature tags: ${formatTagsMarkdown(parts.featureTags)}`);
@@ -134,7 +139,15 @@ export function buildScenarioTooltipMarkdown(parts: ScenarioTooltipParts, locale
   }
 
   if (parts.exampleRowLabel) {
-    lines.push("", `Example row: \`${parts.exampleRowLabel}\``);
+    lines.push("", `Example row: \`${escapeTooltipText(parts.exampleRowLabel)}\``);
+  }
+
+  if (parts.historicalMarkdown) {
+    lines.push("", parts.historicalMarkdown);
+  }
+
+  if (parts.declaredMarkdown) {
+    lines.push("", parts.declaredMarkdown);
   }
 
   if (parts.outcomeLabel || parts.durationMs !== undefined || parts.rollupSummary || parts.errorSnippet) {
@@ -156,7 +169,7 @@ export function buildScenarioTooltipMarkdown(parts: ScenarioTooltipParts, locale
     }
   }
 
-  return lines.join("\n");
+  return limitTooltipMarkdown(lines.join("\n"), t(locale, "tooltip.truncated"));
 }
 
 export function buildDomainTooltipMarkdown(
@@ -166,7 +179,7 @@ export function buildDomainTooltipMarkdown(
   rollupSummary?: string,
 ): string {
   const lines = [
-    `**${domainName}**`,
+    `**${escapeTooltipText(domainName)}**`,
     "",
     featureCount === 1 ? "1 feature" : `${featureCount} features`,
     scenarioCount === 1 ? "1 scenario" : `${scenarioCount} scenarios`,
@@ -185,9 +198,9 @@ export function buildFeatureTooltipMarkdown(
   rollupSummary?: string,
 ): string {
   const lines = [
-    `**${featureName}**`,
+    `**${escapeTooltipText(featureName)}**`,
     "",
-    `File: \`${fileName}\``,
+    `File: \`${escapeTooltipText(fileName)}\``,
     scenarioCount === 1 ? "1 scenario" : `${scenarioCount} scenarios`,
   ];
   if (rollupSummary) {

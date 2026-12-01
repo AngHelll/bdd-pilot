@@ -6,6 +6,8 @@
   "bddPilot.command.refresh.title": "BDD Pilot: Refresh Tests",
   "bddPilot.command.runNode.title": "BDD Pilot: Run",
   "bddPilot.command.debugNode.title": "BDD Pilot: Debug",
+  "bddPilot.command.selectExamplesByParameter.title": "BDD Pilot: Select Examples by parameter…",
+  "bddPilot.command.selectExamplesByTag.title": "BDD Pilot: Select Examples by tag…",
   "bddPilot.command.runAll.title": "BDD Pilot: Run All Tests",
   "bddPilot.command.cancel.title": "BDD Pilot: Cancel Test Run",
   "bddPilot.command.selectProject.title": "BDD Pilot: Select Test Project",

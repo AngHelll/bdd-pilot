@@ -11,14 +11,17 @@ import {
   PublicationRecord,
   storeEvidenceFromPublication,
 } from "../core/results/resultEvidence";
-import {
-  createInvocationTiming,
-  ensureListTestsRecorded,
-  measureAwaitedListTests,
-} from "../core/results/observedTiming";
+import { createInvocationTiming, ensureListTestsRecorded } from "../core/results/observedTiming";
 import { resolveRunKind, ExecutionOrigin, RunKind } from "../core/results/runHistory";
 import { identityForExecutedTarget } from "./projectIdentity";
 import { selectionHasIndistinguishableOutlineRow } from "../core/runner/filterBuilder";
+import {
+  DeclaredSelectionGate,
+  reviewDeclaredSelectionGate,
+} from "../core/runner/declaredRowSelection";
+import { readProjectSelectionFacts } from "../core/runner/selectionFacts";
+import { readTestRunner } from "../core/runner/testRunner";
+import { readSourceRevision } from "../core/results/rowIdentity";
 import { RunTarget } from "../core/runner/runTarget";
 import { collectOutcomeKeysForTargets } from "../core/runner/runScope";
 import { formatRunCanceledLine } from "../core/runner/processTree";
@@ -38,6 +41,7 @@ import {
   TestCompletionEvent,
 } from "../core/runner/liveProgress";
 import { estimateTestCount } from "../core/runner/runEstimate";
+import { DomainGroup } from "../core/gherkin/model";
 import { resolveExecutableTargets } from "../core/gherkin/resolveRunTarget";
 import { MessageKey } from "../core/i18n";
 import { ProjectContext } from "../providers/testController";
@@ -81,7 +85,6 @@ export interface RunExecutionDeps {
   refreshUi: () => void;
   getProjectContext: () => ProjectContext | undefined;
   selectProject: () => Promise<unknown>;
-  enrichTheoryRows: (signal?: AbortSignal, cause?: string) => Promise<void>;
   applyRunSummaryToTree: (
     summary: import("../core/results/resultLoader").UnifiedSummary,
     targets: RunTarget[],
@@ -106,6 +109,8 @@ export function createRunExecutor(deps: RunExecutionDeps) {
       runKind?: RunKind;
       origin?: ExecutionOrigin;
       priorExecutionId?: string;
+      /** Set only by declared-row selection. Other commands leave it unset. */
+      declaredSelection?: DeclaredSelectionGate;
     },
   ): Promise<void> {
     const operationId = isTraceEnabled() ? nextId(opts?.debug ? "dbg" : "r") : "";
@@ -309,11 +314,10 @@ export function createRunExecutor(deps: RunExecutionDeps) {
     }
 
     const timing = createInvocationTiming();
-    if (opts?.debug && deps.treeProvider.needsTheoryDiscovery()) {
-      await measureAwaitedListTests(timing, () => deps.enrichTheoryRows(undefined, "debug"));
-    }
+    ensureListTestsRecorded(timing);
 
     if (
+      !opts?.declaredSelection &&
       !opts?.rawFilter &&
       settings.filterMapping.outlineRowFilter !== "scenarioOnly" &&
       selectionHasIndistinguishableOutlineRow(runTargets, domains)
@@ -382,6 +386,27 @@ export function createRunExecutor(deps: RunExecutionDeps) {
         return;
       }
       executionSettings = { ...settings, runNoBuild: false };
+    }
+
+    if (opts?.declaredSelection) {
+      const liveProject = deps.getProjectContext();
+      const liveSettings = readSettings();
+      const located = locateDeclaredScenario(deps.treeProvider.getDomains(), opts.declaredSelection);
+      const verdict = reviewDeclaredSelectionGate(opts.declaredSelection, {
+        source: readSourceRevision([opts.declaredSelection.featurePath]),
+        projectDir: liveProject?.projectDir ?? "",
+        testTarget: liveProject?.testTarget ?? "",
+        runner: readTestRunner(liveProject?.projectDir ?? "", process.env),
+        mapping: liveSettings.filterMapping,
+        facts: readProjectSelectionFacts(liveProject?.testTarget, liveProject?.projectDir ?? ""),
+        feature: located?.feature,
+        scenario: located?.scenario,
+      });
+      if (!verdict.ok) {
+        void vscode.window.showWarningMessage(deps.tr("toast.declaredSelectionStale"));
+        releaseRunLock();
+        return;
+      }
     }
 
     deps.clearRunNotStartedNotice();
@@ -525,19 +550,6 @@ export function createRunExecutor(deps: RunExecutionDeps) {
           if (stopIfCanceledBeforeStart()) {
             return;
           }
-          if (!opts?.debug && deps.treeProvider.needsTheoryDiscovery()) {
-            progress.report({ message: deps.tr("progress.discovering") });
-            try {
-              await measureAwaitedListTests(timing, () =>
-                deps.enrichTheoryRows(controller.signal, "run"),
-              );
-            } catch {
-              // list-tests canceled — handled below via signal.aborted
-            }
-            if (stopIfCanceledBeforeStart()) {
-              return;
-            }
-          }
 
           if (!opts?.debug) {
             writeRunTerminal("\n");
@@ -566,7 +578,6 @@ export function createRunExecutor(deps: RunExecutionDeps) {
             writeRunTerminal(chunk);
           };
 
-          ensureListTestsRecorded(timing);
           const identity = identityForExecutedTarget(project.testTarget);
           const result = await deps.runService.runExecution({
             targets: runTargets,
@@ -669,3 +680,23 @@ export function createRunExecutor(deps: RunExecutionDeps) {
 }
 
 export type RunExecutor = ReturnType<typeof createRunExecutor>;
+
+function locateDeclaredScenario(
+  domains: readonly DomainGroup[],
+  gate: DeclaredSelectionGate,
+): { feature: DomainGroup["features"][number]; scenario: DomainGroup["features"][number]["scenarios"][number] } | undefined {
+  for (const domain of domains) {
+    for (const feature of domain.features) {
+      if (feature.filePath !== gate.featurePath) {
+        continue;
+      }
+      const scenario = feature.scenarios.find(
+        (candidate) => candidate.line === gate.scenarioLine && candidate.name === gate.scenarioName,
+      );
+      if (scenario) {
+        return { feature, scenario };
+      }
+    }
+  }
+  return undefined;
+}

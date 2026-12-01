@@ -3,7 +3,19 @@ import * as vscode from "vscode";
 import { ExecutionProfile } from "../core/config/profiles";
 import { buildModeHubPickItems, buildStageHubPickItems } from "../core/config/hubPickItems";
 import { ParallelismMode, Stage, isMode, isStage } from "../core/config/types";
+import { readFeatureContent } from "../core/gherkin/discovery";
+import { parseFeature } from "../core/gherkin/parser";
+import { readDeclaredOutline } from "../core/gherkin/theoryKnowledge";
 import { shouldConfirmSearchRunCap } from "../core/gherkin/treeSearch";
+import {
+  conductDeclaredRowSelection,
+  DeclaredPick,
+  DeclaredRowNotice,
+  DeclaredRowRunContext,
+} from "../core/runner/declaredRowSelection";
+import { readProjectSelectionFacts } from "../core/runner/selectionFacts";
+import { readTestRunner } from "../core/runner/testRunner";
+import { readSourceRevision } from "../core/results/rowIdentity";
 import { shouldRediscoverFeatures } from "../core/gherkin/treePresentation";
 import { RunTarget } from "../core/runner/runTarget";
 import { MessageKey } from "../core/i18n";
@@ -79,8 +91,7 @@ export interface RegisterCommandsDeps {
   getActiveRun: () => AbortController | undefined;
   abortActiveRun: () => void;
   forceReleaseRunLock: () => void;
-  abortBackgroundEnrich: (cause?: string) => void;
-  refreshAll: (immediateEnrich?: boolean, cause?: string) => void;
+  refreshAll: (cause?: string) => void;
   refreshUi: () => void;
   onFeatureDocumentSaved: (filePath: string, text: string) => void;
   onFeatureFilesDeleted: (paths: string[]) => void;
@@ -88,13 +99,13 @@ export interface RegisterCommandsDeps {
   updateTreeGroupByContext: () => void;
   buildDashboardContext: () => DashboardContext;
   executeRun: ExecuteRunFn;
+  getProjectContext: () => { projectDir: string; testTarget: string } | undefined;
   selectProject: () => Promise<unknown>;
   openStatusBarHub: () => Promise<void>;
   copyFailureContextForAi: () => Promise<void>;
   copyEffectiveDotnetCommand: () => Promise<void>;
   copyMatchingDebugPack: () => Promise<void>;
   handleDebugSessionEnded: () => void;
-  cancelScheduledEnrich: () => void;
 }
 
 export function registerExtensionCommands(deps: RegisterCommandsDeps): vscode.Disposable[] {
@@ -145,7 +156,7 @@ export function registerExtensionCommands(deps: RegisterCommandsDeps): vscode.Di
   };
 
   return [
-    vscode.commands.registerCommand("bddPilot.refresh", () => deps.refreshAll(true, "manual")),
+    vscode.commands.registerCommand("bddPilot.refresh", () => deps.refreshAll("manual")),
 
     vscode.commands.registerCommand("bddPilot.showOutput", () => showRunTerminal(true)),
 
@@ -434,7 +445,6 @@ export function registerExtensionCommands(deps: RegisterCommandsDeps): vscode.Di
     }),
 
     vscode.commands.registerCommand("bddPilot.cancel", () => {
-      deps.abortBackgroundEnrich("pilot-command");
       const active = deps.getActiveRun();
       const intent = resolveCancelIntent({
         hasActiveRun: !!active,
@@ -486,6 +496,14 @@ export function registerExtensionCommands(deps: RegisterCommandsDeps): vscode.Di
       if (target) {
         await deps.executeRun(target, { debug: true, origin: "tree" });
       }
+    }),
+
+    vscode.commands.registerCommand("bddPilot.selectExamplesByParameter", async (node?: TreeNode) => {
+      await runDeclaredExamples(deps, node, "parameter");
+    }),
+
+    vscode.commands.registerCommand("bddPilot.selectExamplesByTag", async (node?: TreeNode) => {
+      await runDeclaredExamples(deps, node, "exampleTag");
     }),
 
     vscode.commands.registerCommand("bddPilot.runFromCodeLens", async (target: RunTarget, debug?: boolean) => {
@@ -595,7 +613,7 @@ export function registerExtensionCommands(deps: RegisterCommandsDeps): vscode.Di
         flushPresentation({ cause: "configuration", treeVisible: deps.treeView.visible });
         return;
       }
-      deps.refreshAll(true, "configuration");
+      deps.refreshAll("configuration");
       deps.refreshUi();
     }),
 
@@ -633,4 +651,130 @@ export function registerExtensionCommands(deps: RegisterCommandsDeps): vscode.Di
     }),
     { dispose: () => clearDebugTerminateWatchdog() },
   ];
+}
+
+async function runDeclaredExamples(
+  deps: RegisterCommandsDeps,
+  node: TreeNode | undefined,
+  kind: "parameter" | "exampleTag",
+): Promise<void> {
+  if (!node || node.kind !== "scenario") {
+    return;
+  }
+  const result = await conductDeclaredRowSelection({
+    started: loadDeclaredRowContext(deps, node),
+    kind,
+    pick: (step, items) => pickDeclared(deps, step, items),
+    confirm: (notice) => confirmDeclared(deps, notice),
+    reload: () => loadDeclaredRowContext(deps, node),
+  });
+  if (result.action === "run") {
+    await deps.executeRun(result.targets, { origin: "tree", declaredSelection: result.gate });
+    return;
+  }
+  const key = declaredStopMessage(result.reason);
+  if (key) {
+    void vscode.window.showWarningMessage(deps.tr(key));
+  }
+}
+
+function loadDeclaredRowContext(
+  deps: RegisterCommandsDeps,
+  node: Extract<TreeNode, { kind: "scenario" }>,
+): DeclaredRowRunContext | undefined {
+  let content: string;
+  try {
+    content = readFeatureContent(node.feature.filePath);
+  } catch {
+    return undefined;
+  }
+  const feature = parseFeature(node.feature.filePath, content);
+  const scenario = feature.scenarios.find(
+    (candidate) => candidate.line === node.scenario.line && candidate.name === node.scenario.name,
+  );
+  const source = readSourceRevision([node.feature.filePath]);
+  if (!scenario || !source.revision) {
+    return undefined;
+  }
+  const project = deps.getProjectContext();
+  const settings = readSettings();
+  return {
+    feature,
+    scenario,
+    outline: readDeclaredOutline(feature, scenario),
+    sourceRevision: source.revision,
+    projectDir: project?.projectDir ?? "",
+    testTarget: project?.testTarget ?? "",
+    runner: readTestRunner(project?.projectDir ?? "", process.env),
+    facts: readProjectSelectionFacts(project?.testTarget, project?.projectDir ?? ""),
+    mapping: settings.filterMapping,
+  };
+}
+
+async function pickDeclared(
+  deps: RegisterCommandsDeps,
+  step: "header" | "value" | "tag",
+  items: readonly DeclaredPick[],
+): Promise<string | undefined> {
+  const placeHolder =
+    step === "header"
+      ? deps.tr("select.declaredRows.header")
+      : step === "tag"
+        ? deps.tr("select.declaredRows.tag")
+        : deps.tr("select.declaredRows.value");
+  const picked = await vscode.window.showQuickPick<vscode.QuickPickItem & { id: string }>(
+    items.map((item) => ({
+      label: item.empty ? deps.tr("tooltip.emptyValue") : item.label,
+      description: deps.tr("select.declaredRows.count", { count: item.count }),
+      id: item.id,
+    })),
+    { placeHolder },
+  );
+  return picked?.id;
+}
+
+async function confirmDeclared(deps: RegisterCommandsDeps, notice: DeclaredRowNotice): Promise<boolean> {
+  const parts: string[] = [];
+  if (notice.incomplete) {
+    parts.push(deps.tr("select.declaredRows.incomplete"));
+  }
+  if (notice.duplicateHeader) {
+    parts.push(deps.tr("select.declaredRows.duplicateHeader"));
+  }
+  if (notice.extraCount > 0) {
+    parts.push(
+      deps.tr("select.declaredRows.extra", {
+        count: notice.extraCount,
+        rows: notice.extraRowIndexes.join(", "),
+      }),
+    );
+  }
+  parts.push(
+    deps.tr("select.declaredRows.confirm", {
+      requested: notice.requestedCount,
+      precision: notice.precision,
+    }),
+  );
+  const run = deps.tr("action.run");
+  const choice = await vscode.window.showWarningMessage(parts.join(""), { modal: true }, run);
+  return choice === run;
+}
+
+function declaredStopMessage(reason: string): MessageKey | undefined {
+  switch (reason) {
+    case "empty":
+      return "toast.declaredSelectionNone";
+    case "not-representable":
+    case "opaque":
+      return "toast.declaredSelectionBlocked";
+    case "unknown":
+      return "toast.declaredSelectionUnknown";
+    case "stale-pick":
+    case "stale-confirm":
+      return "toast.declaredSelectionStale";
+    case "no-project":
+      return "toast.projectNotFound";
+    default:
+      return undefined;
+  }
 }

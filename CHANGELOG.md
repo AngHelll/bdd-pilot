@@ -6,6 +6,17 @@ Versioning: [Semver](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.87.0] — 2026-11-30
+
+### Added
+- **Historical evidence** — An outline tooltip and each row tooltip say how many retained runs still match that declared row, how many passed, failed, or were skipped, and when the last compatible observation was. A row with no compatible observation says so. It does not say the row never ran. A changed feature file withholds older observations, including when that row's cells did not change. A canceled run can count only when its accepted result identified the row, and the tooltip does not call that run completed. The view does not read the TRX again and does not add a score or a coverage percentage.
+- **Select Examples** — From an outline, choose one column value or one Examples tag and run those declared rows. The request stays those rows. A row with the same cells is named in the confirmation and is not added to the request. If the feature, project, runner, or selection changes before the process starts, the run does not start. A row the filter cannot name blocks the whole selection. The existing row filter can still store a cell value, including one `sanitize` does not recognize.
+
+### Changed
+- **Outline rows** — The tree shows the Examples table written in the feature file. It no longer runs `dotnet test --list-tests` to invent rows. An outline with no Examples table stays one node. A declared Examples block with no rows stays a block with zero rows.
+- **Tooltips** — An outline tooltip describes that declared table: blocks, rows, distinct values, and rows that share the same cells. A row tooltip shows that row. The text is capped. A cell is shown as text and cannot open a command, a link, or HTML.
+- **Discover** — `discover --enrich`, MCP `enrich: true`, and `testTarget` are still accepted. They no longer acquire Examples with `dotnet test --list-tests`, and they no longer emit `enriched` or `executableTestCount`. Pilot does not invent rows from runner display names. A caller that used that inventory does not get the same result. This is not behavioral compatibility. Discover without the flag is unchanged, and it does not include cell values. The extension API stays at version 1.
+
 ## [1.86.0] — 2026-11-30
 
 ### Changed
