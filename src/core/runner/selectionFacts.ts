@@ -1,6 +1,6 @@
 import * as fs from "fs";
 import * as path from "path";
-import { reqnrollConfigIsCustom } from "../project/generatorConfig";
+import { classifyReqnrollConfig, GeneratorConfigVerdict } from "../project/generatorConfig";
 
 /**
  * Facts a selection strategy consumes. This reader is the declared source.
@@ -9,8 +9,11 @@ import { reqnrollConfigIsCustom } from "../project/generatorConfig";
 export interface ProjectSelectionFacts {
   /** A Reqnroll package was seen and no contradictory generator reference was seen. */
   generatorHint: "reqnroll" | "unverified";
-  /** True when reqnroll.json cannot be shown to preserve compiled identity. */
-  customConfig: boolean;
+  /**
+   * Admission of the project-adjacent reqnroll.json.
+   * A restriction does not by itself make the provider unrecognized.
+   */
+  config: GeneratorConfigVerdict;
   /**
    * Namespace admitted for this preparation.
    * A declared literal is not an evaluated value. Callers that need the origin
@@ -29,13 +32,13 @@ export function readProjectSelectionFacts(
 ): ProjectSelectionFacts {
   const csproj = csprojPath(testTarget, projectDir);
   if (!csproj) {
-    return { generatorHint: "unverified", customConfig: false };
+    return { generatorHint: "unverified", config: classifyReqnrollConfig(undefined) };
   }
   let csprojText: string;
   try {
     csprojText = fs.readFileSync(csproj, "utf8");
   } catch {
-    return { generatorHint: "unverified", customConfig: false };
+    return { generatorHint: "unverified", config: classifyReqnrollConfig(undefined) };
   }
   const configPath = path.join(path.dirname(csproj), "reqnroll.json");
   let reqnrollJson: string | undefined;
@@ -58,18 +61,16 @@ export function factsFromTexts(
   csprojText: string | undefined,
   reqnrollJson: string | undefined,
 ): ProjectSelectionFacts {
+  const config = classifyReqnrollConfig(reqnrollJson);
   if (!csprojText) {
-    return { generatorHint: "unverified", customConfig: reqnrollJson !== undefined };
+    return { generatorHint: "unverified", config };
   }
   const generatorHint = classifyGenerator(csprojText);
-  const customConfig = reqnrollConfigIsCustom(reqnrollJson);
-  if (generatorHint !== "reqnroll" || customConfig) {
-    return { generatorHint, customConfig };
+  if (generatorHint !== "reqnroll" || config.admission !== "admitted") {
+    return { generatorHint, config };
   }
   const rootNamespace = readRootNamespace(csprojText);
-  return rootNamespace
-    ? { generatorHint, customConfig, rootNamespace }
-    : { generatorHint, customConfig };
+  return rootNamespace ? { generatorHint, config, rootNamespace } : { generatorHint, config };
 }
 
 function csprojPath(testTarget: string | undefined, projectDir: string): string | undefined {

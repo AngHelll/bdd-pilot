@@ -48,7 +48,7 @@ export function resolveCliBuildFilter(
   const facts: ProjectSelectionFacts =
     project.kind === "single"
       ? readProjectSelectionFacts(project.csproj, absProjectDir)
-      : { generatorHint: "unverified", customConfig: false };
+      : { generatorHint: "unverified", config: { admission: "admitted", causes: [] } };
   const runner = readTestRunner(absProjectDir, env);
   const strategy = resolveInvocationSelection({
     targets: [resolved.target],

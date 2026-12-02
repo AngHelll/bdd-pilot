@@ -5,7 +5,7 @@ import * as os from "os";
 import * as path from "path";
 import { describe, it } from "node:test";
 import { resetTraceState, startTraceSession } from "../core/observability/lifecycleTrace";
-import { reqnrollConfigIsCustom } from "../core/project/generatorConfig";
+import { classifyReqnrollConfig, legacyReqnrollConfigIsCustom } from "../core/project/generatorConfig";
 import { classifyGeneratorKnowledge } from "../core/project/generatorKnowledge";
 import { buildMsbuildEvaluationArgs } from "../core/project/msbuildQuery";
 import { classifyCodeBaseOwnership } from "../core/project/pathOwnership";
@@ -43,9 +43,10 @@ function domains(features: FeatureInfo[]): DomainGroup[] {
 
 describe("generator configuration", () => {
   it("accepts documented sections and rejects nested unknowns, bad types, and allowRowTests", () => {
-    assert.strictEqual(reqnrollConfigIsCustom(undefined), false);
+    assert.strictEqual(legacyReqnrollConfigIsCustom(undefined), false);
+    assert.strictEqual(classifyReqnrollConfig(undefined).admission, "admitted");
     assert.strictEqual(
-      reqnrollConfigIsCustom(
+      classifyReqnrollConfig(
         JSON.stringify({
           $schema: "https://schemas.reqnroll.net/reqnroll-config-latest.json",
           language: { feature: "en-US", binding: "en-US" },
@@ -56,23 +57,27 @@ describe("generator configuration", () => {
           generator: { allowDebugGeneratedFiles: false, disableFriendlyTestNames: true, addNonParallelizableMarkerForTags: ["wip"] },
           ide: { editor: { showStepCompletionAfterStepKeywords: true, gherkinFormat: { indentSteps: true, tableCellPaddingSize: 1 } } },
         }),
-      ),
-      false,
+      ).admission,
+      "admitted",
     );
-    assert.strictEqual(reqnrollConfigIsCustom(`{ "language": { "feature": "en-US", "extra": true } }`), true);
-    assert.strictEqual(reqnrollConfigIsCustom(`{ "language": "en-US" }`), true);
-    assert.strictEqual(reqnrollConfigIsCustom(`{ "generator": { "allowRowTests": false } }`), true);
-    assert.strictEqual(reqnrollConfigIsCustom(`{ "generator": { "allowRowTests": true } }`), true);
-    assert.strictEqual(reqnrollConfigIsCustom(`{ "runtime": { "stopAtFirstError": "no" } }`), true);
-    assert.strictEqual(reqnrollConfigIsCustom(`{ "bindingAssemblies": [{ "assembly": "A", "hint": 1 }] }`), true);
-    assert.strictEqual(reqnrollConfigIsCustom(`{ "formatters": { "custom": {} } }`), true);
-    assert.strictEqual(reqnrollConfigIsCustom(`[]`), true);
-    assert.strictEqual(reqnrollConfigIsCustom(`{`), true);
+    assert.strictEqual(classifyReqnrollConfig(`{ "language": { "feature": "en-US", "extra": true } }`).admission, "unknown");
+    assert.strictEqual(classifyReqnrollConfig(`{ "language": "en-US" }`).admission, "invalid");
+    assert.strictEqual(classifyReqnrollConfig(`{ "generator": { "allowRowTests": false } }`).admission, "restricted");
+    assert.strictEqual(classifyReqnrollConfig(`{ "generator": { "allowRowTests": true } }`).admission, "admitted");
+    assert.strictEqual(classifyReqnrollConfig(`{ "runtime": { "stopAtFirstError": "no" } }`).admission, "invalid");
+    assert.strictEqual(classifyReqnrollConfig(`{ "bindingAssemblies": [{ "assembly": "A", "hint": 1 }] }`).admission, "unknown");
+    assert.strictEqual(classifyReqnrollConfig(`{ "formatters": { "custom": {} } }`).admission, "admitted");
+    assert.strictEqual(classifyReqnrollConfig(`[]`).admission, "invalid");
+    assert.strictEqual(classifyReqnrollConfig(`{`).admission, "invalid");
+    assert.strictEqual(legacyReqnrollConfigIsCustom(`{ "generator": { "allowRowTests": true } }`), true);
+    assert.strictEqual(legacyReqnrollConfigIsCustom(`{ "bindingCulture": { "name": "en-US" } }`), true);
   });
 
-  it("does not keep a declared namespace when the configuration vetoes identity", () => {
+  it("does not keep a declared namespace when the configuration restricts identity", () => {
     const read = factsFromTexts(CSPROJ, `{ "generator": { "allowRowTests": false } }`);
-    assert.strictEqual(read.customConfig, true);
+    assert.strictEqual(read.config.admission, "restricted");
+    assert.strictEqual(read.config.property, "generator.allowRowTests");
+    assert.strictEqual(read.generatorHint, "reqnroll");
     assert.strictEqual(read.rootNamespace, undefined);
   });
 });
@@ -299,7 +304,7 @@ describe("path ownership", () => {
 
 describe("reconciliation consumers", () => {
   const projectDir = "/proj";
-  const facts = { generatorHint: "reqnroll" as const, customConfig: false, rootNamespace: "Sample" };
+  const facts = { generatorHint: "reqnroll" as const, config: { admission: "admitted" as const, causes: [] }, rootNamespace: "Sample" };
   const featurePath = "/proj/Features/Smoke.feature";
   const readyClass = "Sample.Features.SmokeFeature";
 
@@ -560,7 +565,7 @@ function base(catalog: ReturnType<typeof freezeCatalog>, results: ReturnType<typ
     scope: "known" as const,
     expectedKeys: "all" as const,
     catalog,
-    facts: { generatorHint: "reqnroll" as const, customConfig: false, rootNamespace: "Sample" },
+    facts: { generatorHint: "reqnroll" as const, config: { admission: "admitted" as const, causes: [] }, rootNamespace: "Sample" },
     sourceReview: "unchanged" as const,
     counts: { passed: results.length, failed: 0, skipped: 0, total: results.length },
     results,

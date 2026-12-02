@@ -106,7 +106,7 @@ export function snapshotFromEvaluation(input: {
       admittedNamespace: facts.rootNamespace,
       evaluatedNamespace: root.origin === "evaluated" && !!root.value,
       generator,
-      customConfig: facts.customConfig,
+      config: facts.config,
       frameworkIndeterminate,
     }),
   };
@@ -121,7 +121,7 @@ export function snapshotWithoutEvaluation(input: {
   const blocksAdmission = input.failure === "canceled" || input.failure === "not-a-csproj";
   const evaluation: EvaluationOutcome = blocksAdmission ? "skipped" : "failed";
   const facts = blocksAdmission
-    ? { generatorHint: "unverified" as const, customConfig: declared.customConfig }
+    ? { generatorHint: "unverified" as const, config: declared.config }
     : declared;
   return {
     evaluation,
@@ -144,7 +144,7 @@ export function snapshotWithoutEvaluation(input: {
       admittedNamespace: facts.rootNamespace,
       evaluatedNamespace: false,
       generator: EMPTY_GENERATOR,
-      customConfig: declared.customConfig,
+      config: declared.config,
       frameworkIndeterminate: false,
     }),
   };
@@ -161,21 +161,20 @@ function admitFacts(input: {
   generator: GeneratorKnowledge;
   frameworkIndeterminate: boolean;
 }): ProjectSelectionFacts {
-  const customConfig = input.declared.customConfig;
   const pluginBlocks = input.generator.pluginDisposition === "unknown" || input.generator.contradictory;
   const referenceObserved = input.generator.referenceObserved;
-  const generatorHint = !customConfig && referenceObserved && !pluginBlocks ? "reqnroll" : "unverified";
+  const generatorHint = referenceObserved && !pluginBlocks ? "reqnroll" : "unverified";
   const evaluatedNamespace = input.root.origin === "evaluated" ? input.root.value : undefined;
   let rootNamespace: string | undefined;
   if (input.evaluation === "success" || input.evaluation === "partial") {
     rootNamespace = evaluatedNamespace;
   }
-  if (generatorHint !== "reqnroll" || customConfig) {
+  if (generatorHint !== "reqnroll" || input.declared.config.admission !== "admitted") {
     rootNamespace = undefined;
   }
   return {
     generatorHint,
-    customConfig,
+    config: input.declared.config,
     ...(rootNamespace ? { rootNamespace } : {}),
     ...(input.frameworkIndeterminate ? { frameworkIndeterminate: true } : {}),
   };
@@ -210,16 +209,28 @@ function traceTokens(input: {
   admittedNamespace: string | undefined;
   evaluatedNamespace: boolean;
   generator: GeneratorKnowledge;
-  customConfig: boolean;
+  config: ProjectSelectionFacts["config"];
   frameworkIndeterminate: boolean;
 }): string[] {
   const tokens: string[] = [];
-  if (!input.admittedNamespace && !input.evaluatedNamespace) {
+  if (!input.admittedNamespace && input.evaluatedNamespace) {
+    tokens.push("namespace-withheld");
+  } else if (!input.admittedNamespace && !input.evaluatedNamespace) {
     tokens.push("namespace-not-acquired");
   }
-  if (input.customConfig) {
-    tokens.push("generator-config-incompatible");
-  } else if (!input.generator.referenceObserved && input.evaluation !== "failed" && input.evaluation !== "skipped") {
+  if (input.config.causes.includes("case-collision")) {
+    tokens.push("config-case-collision");
+  }
+  if (input.config.causes.includes("invalid")) {
+    tokens.push("config-invalid");
+  }
+  if (input.config.causes.includes("identity")) {
+    tokens.push("config-identity");
+  }
+  if (input.config.causes.includes("unknown")) {
+    tokens.push("config-unknown");
+  }
+  if (!input.generator.referenceObserved && input.evaluation !== "failed" && input.evaluation !== "skipped") {
     tokens.push("generator-unverified");
   } else if (input.generator.pluginDisposition === "unknown" || input.generator.contradictory) {
     tokens.push("generator-unverified");

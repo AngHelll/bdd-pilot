@@ -1,4 +1,5 @@
 import { businessTheoryParams, parseTheoryDisplayName, theoryCandidateFromTestName } from "../runner/theoryDisplayName";
+import { blockedFeaturePaths, correlateGenerated, type GeneratedEvidence } from "./generatedIdentity";
 import { toReqnrollParamName } from "../runner/filterMapping";
 import { ProjectSelectionFacts } from "../runner/selectionFacts";
 import { ScenarioRunRecord } from "./runHistory";
@@ -28,10 +29,16 @@ export type ReconciliationReason =
   | "assembly-contradictory"
   | "join-missing"
   | "custom-generator-config"
+  | "config-identity"
+  | "config-unknown"
+  | "config-invalid"
+  | "config-case-collision"
   | "generator-unverified"
   | "namespace-unknown"
   | "framework-indeterminate"
   | "row-unseparated"
+  | "generated-contradictory"
+  | "generated-uninterpretable"
   | "display-only"
   | "multiplicity"
   | "cucumber-without-row"
@@ -86,6 +93,8 @@ export interface ReconcileInput {
   sourceReview: SourceReview;
   sourceRevision?: string;
   counts: ReconciliationCounts;
+  /** Sibling generated files read for this accepted run. Omitted means they were not consulted. */
+  generated?: GeneratedEvidence;
 }
 
 interface CatalogIndex {
@@ -283,8 +292,27 @@ function bindResult(result: TestResult, input: ReconcileInput, index: CatalogInd
 
 function bindCompiled(result: TestResult, input: ReconcileInput, index: CatalogIndex): BoundResult {
   const compiled = result.compiled!;
+  const decision = correlateGenerated(result, input.catalog, input.generated);
+  if (decision.kind === "leaf") {
+    return coverLeaf(itemFromLeaf(result, decision.leaf, "demonstrated", scopeForLeaf(decision.leaf, input)));
+  }
+  if (decision.kind === "ambiguous") {
+    return cover(baseItem(result, "ambiguous", scopeWithoutLeaf(input), decision.reason), decision.leaves);
+  }
+  if (decision.kind === "block") {
+    return cover(baseItem(result, "insufficient", scopeWithoutLeaf(input), decision.reason));
+  }
+  if (decision.kind === "withhold") {
+    return cover(baseItem(result, "unattributed", scopeWithoutLeaf(input), "relation-unknown"));
+  }
   const fact = factReason(input.facts);
-  const bucket = index.byMethod.get(methodKey(compiled.className, compiled.method)) ?? [];
+  const rawBucket = index.byMethod.get(methodKey(compiled.className, compiled.method)) ?? [];
+  const blocked = blockedFeaturePaths(input.generated);
+  const bucket = rawBucket.filter((leaf) => !blocked.has(leaf.featurePath));
+  if (rawBucket.length > 0 && bucket.length === 0) {
+    const reason = blocked.get(rawBucket[0]!.featurePath) ?? "generated-uninterpretable";
+    return cover(baseItem(result, "insufficient", scopeWithoutLeaf(input), reason));
+  }
   if (fact) {
     const separated = separateRows(result, bucket);
     if (separated.length === 1) {
@@ -444,8 +472,17 @@ function ownershipReason(result: TestResult): ReconciliationReason | undefined {
 }
 
 function factReason(facts: ProjectSelectionFacts): ReconciliationReason | undefined {
-  if (facts.customConfig) {
-    return "custom-generator-config";
+  if (facts.config.causes.includes("case-collision")) {
+    return "config-case-collision";
+  }
+  if (facts.config.causes.includes("invalid") || facts.config.admission === "invalid") {
+    return "config-invalid";
+  }
+  if (facts.config.causes.includes("identity") || facts.config.admission === "restricted") {
+    return "config-identity";
+  }
+  if (facts.config.causes.includes("unknown") || facts.config.admission === "unknown") {
+    return "config-unknown";
   }
   if (facts.generatorHint !== "reqnroll") {
     return "generator-unverified";

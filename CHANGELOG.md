@@ -6,6 +6,18 @@ Versioning: [Semver](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.89.0] — 2026-12-02
+
+### Added
+- **Evidence-driven identity** — After an accepted TRX run, Pilot reads the generated file next to each feature and uses the arguments the runner reported. A result is tied to one scenario, or to one example row when those cells match one row. The read happens while that run is reconciled. Discovery, editing, navigation, and refreshing the tree do not read those files and do not start another build.
+
+### Changed
+- **Providers** — The same match was measured for Reqnroll 3.3.4 with Reqnroll.xUnit, Reqnroll.NUnit, Reqnroll.MSTest, and Reqnroll.xunit.v3 together with xunit.v3 2.0.0, on VSTest. NUnit and MSTest rows are recovered from the reported arguments. The xunit.v3 plugin is not added to the stock plugin list. An unknown plugin can still be tied to a scenario when the generated file agrees. Other versions, and Reqnroll.TUnit, were not measured.
+- **Generator configuration** — A legitimate Reqnroll setting no longer leaves every result unverified. A setting that changes compiled names, an invalid file, an unknown key, or two keys that differ only by case still withholds a verified name. `allowRowTests` set to false is not recovered as example rows.
+- **Ambiguous rows** — Two example rows with the same cells stay unresolved. A broken or incomplete argument list does not choose a row, and the parent scenario is not shown as verified because the method was recognized. A test that is not a BDD scenario stays out of the verified icons.
+- **What the match does not prove** — A matching title and path do not prove the assembly was built from the current feature text. A replaced generated file that keeps the same class, titles, and cells is not distinguished from the original. The assembly still belongs to the run only when its path matches that run's output. A specific filter is still the request sent before the process. It is not a certificate that every runner executed only those tests. Enterprise projects were not revalidated. Microsoft Testing Platform was not part of this measurement.
+- **Public run API** — `apiVersion` stays 1. Generated identity and generator-configuration admission stay inside Pilot. `getLastRun()`, `getRunHistory()`, and the completion events do not gain fields.
+
 ## [1.88.0] — 2026-12-01
 
 ### Added

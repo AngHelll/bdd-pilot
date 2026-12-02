@@ -33,7 +33,7 @@ describe("cli selection", () => {
       domains,
       mapping: DEFAULT_FILTER_MAPPING,
       runner: "vstest",
-      facts: { generatorHint: "reqnroll", customConfig: false, rootNamespace: "Sample" },
+      facts: { generatorHint: "reqnroll", config: { admission: "admitted", causes: [] }, rootNamespace: "Sample" },
       projectDir: dir,
     });
     assert.strictEqual(cli.filter, strategy.vstestFilter ?? null);

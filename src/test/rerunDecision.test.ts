@@ -54,7 +54,7 @@ function summary(
 }
 
 function demonstratedPlaceOrderReport(): ReconciliationReport {
-  const facts = { generatorHint: "reqnroll" as const, customConfig: false, rootNamespace: "Sample" };
+  const facts = { generatorHint: "reqnroll" as const, config: { admission: "admitted" as const, causes: [] }, rootNamespace: "Sample" };
   const catalog = freezeCatalog(domains, facts, "/proj");
   return reconcile({
     evidence: "accepted-trx",
@@ -113,7 +113,7 @@ describe("rerun decision", () => {
       domains,
       mapping: DEFAULT_FILTER_MAPPING,
       runner: "vstest",
-      facts: { generatorHint: "unverified", customConfig: false },
+      facts: { generatorHint: "unverified", config: { admission: "admitted", causes: [] } },
       projectDir: "/proj",
     });
     assert.ok(strategy.vstestFilter);

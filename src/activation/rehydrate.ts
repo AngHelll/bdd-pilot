@@ -64,7 +64,7 @@ function paintStoredEntry(
     if (!sourceStillCompatible(persisted.sourceRevision, current.revision)) {
       return { painted: false, label: "source-changed" };
     }
-    const catalog = freezeCatalog(domains, { generatorHint: "unverified", customConfig: false }, projectDir);
+    const catalog = freezeCatalog(domains, { generatorHint: "unverified", config: { admission: "admitted", causes: [] } }, projectDir);
     let painted = 0;
     for (const scenario of entry.scenarios) {
       if (!scenario.featurePath.trim()) {

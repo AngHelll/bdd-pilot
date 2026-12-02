@@ -16,6 +16,10 @@ export type ApproximationReason =
   | "mtp-unobserved"
   | "composite"
   | "generator-unverified"
+  | "config-identity"
+  | "config-unknown"
+  | "config-invalid"
+  | "config-case-collision"
   | "identity-collision"
   | "row-unmodified";
 
@@ -136,7 +140,7 @@ function clauseForTarget(target: RunTarget, ctx: ClauseContext): Clause | undefi
 
 function tagClause(tag: string, legacy: string, ctx: ClauseContext): Clause {
   if (!traitSafe(tag, ctx.runner) || !specificPreconditions(ctx.facts)) {
-    return { precision: "approximate", reason: specificPreconditions(ctx.facts) ? "unsafe-text" : "generator-unverified", legacy };
+    return { precision: "approximate", reason: specificPreconditions(ctx.facts) ? "unsafe-text" : preconditionBlock(ctx.facts), legacy };
   }
   if (ctx.runner === "mtp" && ctx.mapping.tagTraitName !== "Category") {
     return { precision: "approximate", reason: "mtp-unobserved", legacy };
@@ -155,7 +159,7 @@ function featureClause(feature: FeatureInfo, ctx: ClauseContext, ambiguousSource
     return { precision: "approximate", reason: "ambiguous-source", legacy };
   }
   if (!specificPreconditions(ctx.facts)) {
-    return { precision: "approximate", reason: "generator-unverified", legacy };
+    return { precision: "approximate", reason: preconditionBlock(ctx.facts), legacy };
   }
   if (titleIsUnique(feature, ctx.features) && !foldCollides(feature, ctx.features)) {
     if (!traitSafe(feature.name, ctx.runner)) {
@@ -183,7 +187,7 @@ function scenarioClause(
     return { precision: "approximate", reason: "ambiguous-source", legacy };
   }
   if (!specificPreconditions(ctx.facts)) {
-    return { precision: "approximate", reason: "generator-unverified", legacy };
+    return { precision: "approximate", reason: preconditionBlock(ctx.facts), legacy };
   }
   if (scenarioTitleCollides(feature, scenario)) {
     return { precision: "approximate", reason: "identity-collision", legacy };
@@ -332,7 +336,23 @@ function parenthesize(clause: string): string {
 }
 
 function specificPreconditions(facts: ProjectSelectionFacts): boolean {
-  return facts.generatorHint === "reqnroll" && !facts.customConfig;
+  return facts.generatorHint === "reqnroll" && facts.config.admission === "admitted";
+}
+
+function preconditionBlock(facts: ProjectSelectionFacts): ApproximationReason {
+  if (facts.generatorHint !== "reqnroll") {
+    return "generator-unverified";
+  }
+  if (facts.config.causes.includes("case-collision")) {
+    return "config-case-collision";
+  }
+  if (facts.config.causes.includes("invalid") || facts.config.admission === "invalid") {
+    return "config-invalid";
+  }
+  if (facts.config.causes.includes("identity") || facts.config.admission === "restricted") {
+    return "config-identity";
+  }
+  return "config-unknown";
 }
 
 function featuresInModel(domains: DomainGroup[], targets: RunTarget[]): FeatureInfo[] {

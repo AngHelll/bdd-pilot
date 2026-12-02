@@ -12,7 +12,7 @@ import {
 import { scenarioKey } from "../core/runner/runScope";
 import { MODE_PROFILES } from "../core/config/types";
 import { buildArgs } from "../core/runner/dotnetTest";
-import { factsFromTexts } from "../core/runner/selectionFacts";
+import { factsFromTexts, ProjectSelectionFacts } from "../core/runner/selectionFacts";
 import {
   resolveInvocationSelection,
   shouldWarnApproximateSelection,
@@ -33,9 +33,10 @@ function domainsOf(features: FeatureInfo[]): DomainGroup[] {
   return [{ name: "General", features }];
 }
 
-const facts = {
-  generatorHint: "reqnroll" as const,
-  customConfig: false,
+const admitted = { admission: "admitted" as const, causes: [] };
+const facts: ProjectSelectionFacts = {
+  generatorHint: "reqnroll",
+  config: admitted,
   rootNamespace: "Probe",
 };
 
@@ -62,7 +63,7 @@ describe("selection facts", () => {
       `{ "$schema": "https://example.test/schema.json", "language": { "feature": "en-us" } }`,
     );
     assert.strictEqual(read.generatorHint, "reqnroll");
-    assert.strictEqual(read.customConfig, false);
+    assert.strictEqual(read.config.admission, "admitted");
     assert.strictEqual(read.rootNamespace, "MinimalBdd");
   });
 
@@ -85,14 +86,15 @@ describe("selection facts", () => {
     );
     const custom = factsFromTexts(
       `<Project><PropertyGroup><RootNamespace>Probe</RootNamespace></PropertyGroup><ItemGroup><PackageReference Include="Reqnroll" /></ItemGroup></Project>`,
-      `{ "language": { "feature": "en-us" }, "bindingCulture": { "name": "en-us" } }`,
+      `{ "language": { "feature": "en-us" }, "unknownHouse": true }`,
     );
     for (const item of [conditional, repeated, property]) {
       assert.strictEqual(item.generatorHint, "reqnroll");
       assert.strictEqual(item.rootNamespace, undefined);
     }
     assert.strictEqual(both.generatorHint, "unverified");
-    assert.strictEqual(custom.customConfig, true);
+    assert.strictEqual(custom.config.admission, "unknown");
+    assert.strictEqual(custom.generatorHint, "reqnroll");
     assert.strictEqual(custom.rootNamespace, undefined);
   });
 });
@@ -121,7 +123,7 @@ describe("selection strategies", () => {
 
   it("does not declare specific when the namespace is unknown", () => {
     const strategy = resolve([order, trading], order, "vstest", {
-      facts: { generatorHint: "reqnroll", customConfig: false },
+      facts: { generatorHint: "reqnroll", config: admitted },
     });
     assert.strictEqual(strategy.precision, "approximate");
     assert.strictEqual(strategy.reason, "namespace-unknown");

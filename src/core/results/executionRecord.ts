@@ -40,6 +40,10 @@ const APPROXIMATION_REASONS: readonly ApproximationReason[] = [
   "mtp-unobserved",
   "composite",
   "generator-unverified",
+  "config-identity",
+  "config-unknown",
+  "config-invalid",
+  "config-case-collision",
   "identity-collision",
   "row-unmodified",
 ];

@@ -223,7 +223,7 @@ describe("createRunExecutor — run ownership (Hardening 002/003)", { concurrenc
               pluginsImported: false,
               pluginDisposition: "not-imported",
             },
-            facts: { generatorHint: "unverified", customConfig: false },
+            facts: { generatorHint: "unverified", config: { admission: "admitted", causes: [] } },
             trace: input.signal.aborted ? [] : ["evaluation-failed"],
           }));
         },

@@ -78,7 +78,7 @@ import { DotnetTestRunner, readTestRunner } from "../core/runner/testRunner";
 import { buildDotnetTestRequest, executeTestRun } from "../core/runner/executeTestRun";
 import { captureSourceRevision, partialReconciliation, reconcileLoadedRun } from "../core/results/reconcileExecution";
 import { ReconciliationReport } from "../core/results/reconciliation";
-import { persistReconciliation, residueDetail, residueHasLimits } from "../core/results/reconciliationPersist";
+import { persistReconciliation, residueDetail, residueHasLimits, residueReasonCounts } from "../core/results/reconciliationPersist";
 import {
   EffectiveDotnetCommandSnapshot,
   formatEffectiveDotnetCommand,
@@ -833,7 +833,7 @@ export class RunService {
         code: "reconciliation-residue",
         severity: "info",
         title: "Attribution is limited",
-        detail: residueDetail(persisted.residueCounts, persisted.residueTruncated),
+        detail: residueDetail(persisted.residueCounts, persisted.residueTruncated, residueReasonCounts(persisted.residue)),
         hint: "Counts stay on the run. Names that could not be verified are omitted.",
       });
     }

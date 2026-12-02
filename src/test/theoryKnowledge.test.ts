@@ -178,7 +178,7 @@ describe("declared theory knowledge", () => {
       ["Feature: Pay", "  Scenario Outline: Amount", "    Then <amount>"].join("\n"),
     );
     const domains: DomainGroup[] = [{ name: "Shop", features: [feature] }];
-    const leaves = freezeCatalog(domains, { generatorHint: "unverified", customConfig: false }, "/proj");
+    const leaves = freezeCatalog(domains, { generatorHint: "unverified", config: { admission: "admitted", causes: [] } }, "/proj");
     assert.strictEqual(leaves.length, 1);
     assert.strictEqual(leaves[0]?.rowIndex, undefined);
     assert.strictEqual(leaves[0]?.values, undefined);

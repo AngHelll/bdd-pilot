@@ -22,7 +22,7 @@ import { ProjectSelectionFacts } from "../core/runner/selectionFacts";
 const projectDir = "/proj";
 const facts: ProjectSelectionFacts = {
   generatorHint: "reqnroll",
-  customConfig: false,
+  config: { admission: "admitted", causes: [] },
   rootNamespace: "Sample",
 };
 const featurePath = "/proj/Features/Smoke.feature";

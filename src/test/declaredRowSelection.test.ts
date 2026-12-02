@@ -34,10 +34,10 @@ import type { LocaleService } from "../providers/localeService";
 import type { ProjectContext } from "../providers/testController";
 import type { TestTreeProvider } from "../providers/testTreeProvider";
 
-const facts: ProjectSelectionFacts = { generatorHint: "unverified", customConfig: false };
+const facts: ProjectSelectionFacts = { generatorHint: "unverified", config: { admission: "admitted", causes: [] } };
 const reqnroll: ProjectSelectionFacts = {
   generatorHint: "reqnroll",
-  customConfig: false,
+  config: { admission: "admitted", causes: [] },
   rootNamespace: "Sample",
 };
 

@@ -6,6 +6,7 @@ import { RunTarget } from "../runner/runTarget";
 import { catalogFeaturePaths, freezeCatalog, FrozenLeaf } from "./frozenCatalog";
 import { ResultAcceptance } from "./resultAcceptance";
 import { UnifiedSummary } from "./resultLoader";
+import { loadGeneratedIdentity } from "./generatedIdentity";
 import { demonstratedScenarios, reconcile, ReconciliationReport } from "./reconciliation";
 import { ScenarioRunRecord } from "./runHistory";
 import { readSourceRevision, reviewSource, SourceRead } from "./rowIdentity";
@@ -40,6 +41,16 @@ export function reconcileLoadedRun(input: {
     input.acceptance.decision === "accept" && input.acceptance.authority === "cucumber"
       ? "accepted-cucumber"
       : "accepted-trx";
+  const generated = input.acceptance.decision === "accept" && evidence === "accepted-trx"
+    ? loadGeneratedIdentity({
+        projectDir: input.projectDir,
+        features: input.domains.flatMap((domain) => domain.features.map((feature) => ({
+          filePath: feature.filePath,
+          name: feature.name,
+          scenarioNames: feature.scenarios.map((scenario) => scenario.name),
+        }))),
+      }).evidence
+    : undefined;
   const report = reconcile({
     evidence,
     canceled: input.canceled,
@@ -49,6 +60,7 @@ export function reconcileLoadedRun(input: {
     results: input.summary.results,
     facts,
     sourceReview,
+    ...(generated ? { generated } : {}),
     ...(input.sourceAtStart.revision ? { sourceRevision: input.sourceAtStart.revision } : {}),
     counts: {
       passed: input.summary.passed,
@@ -72,7 +84,7 @@ export function partialReconciliation(input: {
     expectedKeys: new Set(),
     catalog: [],
     results: [],
-    facts: { generatorHint: "unverified", customConfig: false },
+    facts: { generatorHint: "unverified", config: { admission: "admitted", causes: [] } },
     sourceReview: "unverified",
     counts: input.counts,
   });

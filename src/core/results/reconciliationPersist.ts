@@ -83,14 +83,34 @@ export function residueHasLimits(counts: ResidueCounts): boolean {
   return Object.values(counts).some((count) => count > 0);
 }
 
-export function residueDetail(counts: ResidueCounts, truncated: boolean): string {
+export function residueDetail(
+  counts: ResidueCounts,
+  truncated: boolean,
+  reasons?: Readonly<Record<string, number>>,
+): string {
   const parts = Object.entries(counts)
     .filter(([, count]) => count > 0)
     .map(([name, count]) => `${name}=${count}`);
+  for (const [reason, count] of Object.entries(reasons ?? {}).sort(([left], [right]) => left.localeCompare(right))) {
+    if (count > 0) {
+      parts.push(`${reason}=${count}`);
+    }
+  }
   if (truncated) {
     parts.push("truncated");
   }
   return parts.join(" ");
+}
+
+export function residueReasonCounts(residue: readonly PersistedResidue[]): Record<string, number> {
+  const reasons: Record<string, number> = {};
+  for (const item of residue) {
+    if (!item.reason) {
+      continue;
+    }
+    reasons[item.reason] = (reasons[item.reason] ?? 0) + 1;
+  }
+  return reasons;
 }
 
 export function residueUtf8Bytes(residue: readonly PersistedResidue[]): number {
