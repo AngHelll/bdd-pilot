@@ -13,6 +13,8 @@ export interface TooltipSection {
 }
 
 const GAP = "\n\n";
+/** Two trailing spaces keep a line break in the VS Code Markdown hover. */
+const LINE = "  \n";
 const DROP_FIRST: readonly TooltipSectionId[] = ["declared", "history"];
 const TRIM_NEXT: readonly TooltipSectionId[] = ["limitation", "painted", "identity"];
 
@@ -82,7 +84,7 @@ function normalizeSection(section: TooltipSection): TooltipSection {
 
 function render(sections: readonly TooltipSection[]): string {
   return sections
-    .map((section) => section.lines.join("\n"))
+    .map((section) => section.lines.join(LINE))
     .filter((body) => body.length > 0)
     .join(GAP);
 }
@@ -107,7 +109,7 @@ function forceFit(
   const noticeCost = notice.length > 0 ? notice.length + GAP.length : 0;
   const usable = Math.max(0, limit - noticeCost);
   const pieces = sections
-    .map((section) => ({ id: section.id, text: section.lines.join("\n") }))
+    .map((section) => ({ id: section.id, text: section.lines.join(LINE) }))
     .filter((piece) => piece.text.length > 0);
 
   const lengthOf = (): number =>

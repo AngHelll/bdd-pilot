@@ -7,6 +7,15 @@ import { composeTooltip, shrinkLine } from "../core/gherkin/tooltipComposition";
 const notice = "Some detail was omitted to fit this tooltip.";
 
 describe("tooltip composition", () => {
+  it("keeps a markdown line break inside one section", () => {
+    const text = composeTooltip(
+      [{ id: "limitation", lines: ["Incomplete table.", "Row 2 was not stored."], protectedLines: 1 }],
+      notice,
+    );
+    assert.ok(text.includes("Incomplete table.  \nRow 2 was not stored."));
+    assert.ok(text.length <= TOOLTIP_MAX_CHARS);
+  });
+
   it("drops an empty section and does not leave a bare separator", () => {
     const text = composeTooltip(
       [

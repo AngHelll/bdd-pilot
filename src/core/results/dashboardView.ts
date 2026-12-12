@@ -1,5 +1,5 @@
 import { Diagnostic } from "../diagnostics/analyzer";
-import { MessageKey, PilotLocale, t } from "../i18n";
+import { PilotLocale, t } from "../i18n";
 import { canClearDashboardHistory, DashboardActionsViewModel } from "./dashboardActions";
 import { buildDashboardHistoryBars, renderDashboardHistoryChart } from "./dashboardChart";
 import {
@@ -24,13 +24,10 @@ import {
   LastKnownSnapshot,
 } from "./dashboardLastKnown";
 import { formatDuration } from "./durationFormat";
-import { cucumberClockPhrase, evidencePhrase, projectResultEvidence } from "./resultEvidence";
+import { evidencePhrase } from "./resultEvidence";
+import { describeExecutionIntelligence, presentExecutionIntelligence, IntelligenceSection } from "./executionIntelligence";
 import { buildFlakyDashboardRows, FlakyDashboardRow } from "./flakyDashboard";
 import { RehydrateNotice } from "./rehydrateNotice";
-import {
-  isExternalProjectKey,
-  portableRelativeFromKey,
-} from "../config/projectKey";
 import { latestKeyedEntry, selectHistorySlice } from "./historyContext";
 import {
   heroTimingSentence,
@@ -38,7 +35,7 @@ import {
   projectTimingDisclosure,
   selectHeroTimingEntry,
 } from "./observedTiming";
-import { ExecutionOrigin, isExecutionOrigin, RunHistoryEntry, runKindBadgeKind } from "./runHistory";
+import { RunHistoryEntry, runKindBadgeKind } from "./runHistory";
 import {
   DashboardTheme,
   dashboardLayoutCss,
@@ -146,7 +143,7 @@ export function buildDashboardRegions(input: DashboardViewInput): DashboardRegio
           )}</p>`
         : recent.length === 0
           ? `<p class="hint">${escapeHtml(t(locale, "dashboard.filterNoMatches"))}</p>`
-          : recentRunsTable(recent, locale);
+          : recentRunsTable(recent, locale, history);
 
   const flakySection =
     flaky.length === 0
@@ -464,7 +461,7 @@ function renderFirstStoredFailure(
 </section>`;
 }
 
-function recentRunsTable(runs: RunHistoryEntry[], locale: PilotLocale): string {
+function recentRunsTable(runs: RunHistoryEntry[], locale: PilotLocale, history: readonly RunHistoryEntry[]): string {
   const rows = runs
     .map((entry) => {
       const canceled = isCanceledRun(entry);
@@ -480,7 +477,7 @@ function recentRunsTable(runs: RunHistoryEntry[], locale: PilotLocale): string {
         badges.push(`<span class="badge">(${escapeHtml(t(locale, "dashboard.statusCanceled"))})</span>`);
       }
       const badgeHtml = badges.length > 0 ? ` ${badges.join(" ")}` : "";
-      const evidenceHtml = renderRunEvidence(entry, locale);
+      const evidenceHtml = renderRunEvidence(entry, locale, history);
       const envCell = `${escapeHtml(entry.stage)}/${escapeHtml(entry.mode)}${badgeHtml}${evidenceHtml}`;
       const scope = scopeCell(entry, locale);
       const duration =
@@ -491,55 +488,29 @@ function recentRunsTable(runs: RunHistoryEntry[], locale: PilotLocale): string {
   return `<table><thead><tr><th>${escapeHtml(t(locale, "dashboard.colWhen"))}</th><th>${escapeHtml(t(locale, "dashboard.colEnv"))}</th><th>${escapeHtml(t(locale, "dashboard.colScope"))}</th><th>${escapeHtml(t(locale, "dashboard.colPass"))}</th><th>${escapeHtml(t(locale, "dashboard.colFail"))}</th><th>${escapeHtml(t(locale, "dashboard.colSkip"))}</th><th>${escapeHtml(t(locale, "dashboard.colDuration"))}</th></tr></thead><tbody>${rows}</tbody></table>`;
 }
 
-function renderRunEvidence(entry: RunHistoryEntry, locale: PilotLocale): string {
-  const phrase = evidencePhrase(projectResultEvidence(entry), locale);
-  if (!phrase) {
-    return "";
-  }
-  const status = entry.status === "canceled"
-    ? t(locale, "evidence.detailStatusCanceled")
-    : t(locale, "evidence.detailStatusCompleted");
-  const counts = `${entry.passed} / ${entry.failed} / ${entry.skipped}`;
-  const duration = entry.durationMs !== undefined ? formatDuration(entry.durationMs, "auto") : "";
-  const code = projectResultEvidence(entry);
-  const lines = [status, counts];
-  if (duration) {
-    lines.push(duration);
-  }
-  if (code === "partial-live") {
-    lines.push(t(locale, "evidence.detailLive"));
-    lines.push(t(locale, "evidence.partialLiveDetail"));
-  } else if (entry.source === "trx" || entry.source === "merged" || entry.source === "cucumber") {
-    lines.push(entry.source);
-  }
-  if (code === "current-cucumber" || code === "canceled-with-cucumber") {
-    lines.push(cucumberClockPhrase(locale));
-  }
-  lines.push(...projectIdentityLines(entry, locale));
-  if (isExecutionOrigin(entry.origin)) {
-    lines.push(t(locale, originMessageKey(entry.origin)));
-  }
-  const body = lines.map((line) => `<p class="hint">${escapeHtml(line)}</p>`).join("");
-  return `<details class="run-evidence"><summary class="badge">${escapeHtml(phrase)}</summary>${body}${renderTimingDisclosure(entry, locale)}</details>`;
+function renderRunEvidence(
+  entry: RunHistoryEntry,
+  locale: PilotLocale,
+  history: readonly RunHistoryEntry[],
+): string {
+  const model = describeExecutionIntelligence(entry, history);
+  const view = presentExecutionIntelligence(model, locale);
+  const phrase = evidencePhrase(model.evidence.code, locale);
+  const summary = phrase ?? t(locale, "intelligence.recordSummary");
+  const sections = view.sections.map((section) => renderIntelligenceSection(section)).join("");
+  const timing = model.timing.state === "stored"
+    ? `<p class="intel-title">${escapeHtml(t(locale, "intelligence.timing.title"))}</p>${renderTimingDisclosure(entry, locale)}`
+    : "";
+  return `<details class="run-evidence"><summary class="badge">${escapeHtml(summary)}</summary>${sections}${timing}</details>`;
 }
 
-function projectIdentityLines(entry: RunHistoryEntry, locale: PilotLocale): string[] {
-  const lines: string[] = [];
-  const label = entry.projectLabel?.trim();
-  const relative = entry.projectKey ? portableRelativeFromKey(entry.projectKey) : undefined;
-  const pathCarriesLabel =
-    !!label && !!relative && relative !== "." && (relative === label || relative.endsWith(`/${label}`));
-  if (label && !pathCarriesLabel) {
-    lines.push(t(locale, "evidence.detailProject", { label }));
-  }
-  if (entry.projectKey && isExternalProjectKey(entry.projectKey)) {
-    lines.push(t(locale, "evidence.detailExternal"));
-  } else if (relative === ".") {
-    lines.push(t(locale, "evidence.detailRoot"));
-  } else if (relative) {
-    lines.push(relative);
-  }
-  return lines;
+function renderIntelligenceSection(section: IntelligenceSection): string {
+  const facts = section.facts
+    .map((fact) => `<dt>${escapeHtml(fact.label)}</dt><dd>${escapeHtml(fact.value)}</dd>`)
+    .join("");
+  const notes = section.notes.map((note) => `<p class="hint">${escapeHtml(note)}</p>`).join("");
+  const list = facts.length > 0 ? `<dl class="intel-rows">${facts}</dl>` : "";
+  return `<section class="intel-section"><p class="intel-title">${escapeHtml(section.title)}</p>${list}${notes}</section>`;
 }
 
 function renderTimingDisclosure(entry: RunHistoryEntry, locale: PilotLocale): string {
@@ -700,21 +671,6 @@ function projectScopeLabel(
   return label
     ? t(locale, "dashboard.totalsScopeThis", { label })
     : t(locale, "dashboard.totalsScopeThisBare");
-}
-
-function originMessageKey(origin: ExecutionOrigin): MessageKey {
-  switch (origin) {
-    case "tree":
-      return "evidence.originTree";
-    case "codeLens":
-      return "evidence.originCodeLens";
-    case "command":
-      return "evidence.originCommand";
-    case "testExplorer":
-      return "evidence.originTestExplorer";
-    case "dashboard":
-      return "evidence.originDashboard";
-  }
 }
 
 function escapeAttr(value: string): string {

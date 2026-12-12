@@ -6,6 +6,17 @@ Versioning: [Semver](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.90.0] — 2026-12-12
+
+### Added
+- **Scenario and example history** — The history of a scenario, an outline, or one example row uses that item's own identity and the active project. An example row does not inherit the outline. An outline summarizes the example rows stored for each run, and a run that did not store a row is listed apart. Another project's runs stay out. A missing record is not described as a run that never happened. An observation that no longer matches the current cells is not treated as the current row, and an older record without a row identity is not promoted to a demonstrated result.
+- **Execution record** — A history row can be opened to read the requested intent, the selection that was resolved and its precision, the observed pass, fail, and skip counts, the evidence that was accepted, what reconciliation could attribute, and the limits that record still has. Observed timings appear when they were stored. A reference to an earlier run is labeled as another record, not as a cause or a comparison. The current session stays separate from those rows. A field that was not stored is called missing. It is not shown as zero, and attribution is not shown as coverage. The text is available in English and Spanish.
+
+### Changed
+- **Flakiness** — The indicator states that it uses the last 10 retained runs, across every project, and that it is not a measurement of one example row. When a run stores several outline rows, the rate still uses the first stored record for that scenario. The rate itself is unchanged.
+- **Tooltips** — Lines that belong to the same section stay on separate lines in the native tree. The length limit, the section order, and the escaping stay the same. A cell is still shown as text.
+- **Public run API** — `apiVersion` stays 1. Historical projections and the execution record stay inside Pilot. `getLastRun()`, `getRunHistory()`, and the completion events do not gain fields.
+
 ## [1.89.0] — 2026-12-02
 
 ### Added

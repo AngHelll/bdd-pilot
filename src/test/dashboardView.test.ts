@@ -171,6 +171,27 @@ describe("dashboardView", () => {
     assert.match(busy, /data-command="clearHistory"[^>]*disabled/);
   });
 
+  it("describes flaky as a scenario signal over the last 10 runs of every project", () => {
+    const rail = regions({ history: [] }).rail;
+    assert.match(rail, /Flaky scenarios \(last 10 retained runs\)/);
+    assert.match(rail, /two appearances in the last 10 retained runs/);
+    assert.match(rail, /across every project/);
+    assert.match(rail, /first stored record for that scenario/);
+    assert.match(rail, /Source compatibility is not required/);
+    assert.match(rail, /not a measurement of one row/);
+    const spanish = buildDashboardRegions({
+      history: [],
+      filter: { outcome: "all", runKind: "all" },
+      locale: "es",
+      context: {},
+    }).rail;
+    assert.match(spanish, /últimas 10 corridas retenidas/);
+    assert.match(spanish, /todos los proyectos/);
+    assert.match(spanish, /primer registro guardado/);
+    assert.match(spanish, /No exige compatibilidad de fuente/);
+    assert.match(spanish, /No es una medición de una fila/);
+  });
+
   it("opens a flaky scenario from its name without a link", () => {
     const scenario = {
       featurePath: "/tmp/pay.feature",
@@ -464,7 +485,9 @@ describe("dashboardView", () => {
     assert.match(built.header, /Canceled · 1 passed, 2 failed, 3 skipped/);
 
     const legacy = regions({ history: [entry({ id: "old", stage: "qa" })] });
-    assert.doesNotMatch(legacy.main, /run-evidence/);
+    assert.match(legacy.main, /Execution record/);
+    assert.match(legacy.main, /does not contain reconciliation/);
+    assert.doesNotMatch(legacy.main, /Accepted TRX/);
     assert.doesNotMatch(legacy.header, /data-kind="canceled"/);
   });
 
@@ -569,7 +592,8 @@ describe("dashboardView", () => {
     assert.match(allView.header, /class="pass">7</);
     assert.match(narrowed.header, /This project · A\.csproj · History · 1 run · 2 passed/);
     assert.match(narrowed.main, /No runs match the current filters/);
-    assert.match(activeView.rail, /Counts use every saved run, not the project filter/);
+    assert.match(activeView.rail, /across every project/);
+    assert.match(activeView.rail, /not a measurement of one row/);
     assert.match(activeView.header, /Clear all history/);
     assert.match(t("en", "dashboard.clearHistoryConfirm"), /every saved run in this workspace/);
     assert.match(t("es", "dashboard.clearHistoryConfirm"), /todas las corridas guardadas/);

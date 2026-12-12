@@ -62,6 +62,14 @@ describe("flakyDashboard", () => {
     assert.strictEqual(rows[0]!.canOpen, false);
   });
 
+  it("buildFlakyDashboardRows ignores a scenario that failed only in canceled runs", () => {
+    const history = [
+      { ...makeEntry("1", key, "failed", "canceled"), status: "canceled" as const },
+      { ...makeEntry("2", key, "failed", "canceled again"), status: "canceled" as const },
+    ];
+    assert.deepStrictEqual(buildFlakyDashboardRows(history), []);
+  });
+
   it("buildFlakyDashboardRows includes average duration and open metadata", () => {
     const history = [
       makeEntry("1", key, "failed", "err", 100),

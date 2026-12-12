@@ -33,6 +33,14 @@ describe("runHistory", () => {
     assert.strictEqual(flakyRate(history, key), 2 / 3);
   });
 
+  it("flakyRate still counts a canceled failure that shares the window", () => {
+    const history = [
+      { ...makeEntry("1", key, "failed"), status: "canceled" as const },
+      makeEntry("2", key, "passed"),
+    ];
+    assert.strictEqual(flakyRate(history, key), 0.5);
+  });
+
   it("averageDuration averages recent durations", () => {
     const history = [
       makeEntry("1", key, "passed", 100),

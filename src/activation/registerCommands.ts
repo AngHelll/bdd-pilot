@@ -22,9 +22,13 @@ import { MessageKey } from "../core/i18n";
 import { getLastMappingReport } from "../core/results/lastMappingReport";
 import {
   buildScenarioHistoryView,
+  formatOutlineHistoryTally,
   formatScenarioHistoryPickLabel,
+  ScenarioHistoryAbsence,
+  ScenarioHistoryRequest,
+  ScenarioHistoryRow,
 } from "../core/results/scenarioHistoryView";
-import { scenarioHistoryKey } from "../core/results/runHistory";
+import { identityForExecutedTarget } from "./projectIdentity";
 import { formatDuration } from "../core/results/durationFormat";
 import {
   countFailedLeavesByBucket,
@@ -63,6 +67,36 @@ import {
   isTraceEnabled,
   trace,
 } from "../core/observability/lifecycleTrace";
+
+function scenarioHistoryAbsenceKey(absence: ScenarioHistoryAbsence | undefined): MessageKey {
+  switch (absence) {
+    case "identity-not-current":
+      return "scenarioHistory.identityNotCurrent";
+    case "legacy-without-row-identity":
+      return "scenarioHistory.legacyWithoutRow";
+    case "retained-outside-window":
+      return "scenarioHistory.retainedOutsideWindow";
+    default:
+      return "scenarioHistory.empty";
+  }
+}
+
+function scenarioHistoryDetail(
+  row: ScenarioHistoryRow,
+  translate: (key: MessageKey, params?: Record<string, string | number>) => string,
+): string | undefined {
+  const parts: string[] = [];
+  if (row.withoutRowIdentity) {
+    parts.push(translate("scenarioHistory.noRowIdentity"));
+  }
+  if (row.projectUnrecorded) {
+    parts.push(translate("scenarioHistory.projectUnrecorded"));
+  }
+  if (row.errorSnippet) {
+    parts.push(row.errorSnippet);
+  }
+  return parts.length > 0 ? parts.join(" · ") : undefined;
+}
 
 async function openFeatureAtLine(featurePath: string, line: number): Promise<void> {
   const uri = vscode.Uri.file(featurePath);
@@ -317,41 +351,52 @@ export function registerExtensionCommands(deps: RegisterCommandsDeps): vscode.Di
         void vscode.window.showInformationMessage(deps.tr("toast.scenarioHistoryNeedLeaf"));
         return;
       }
-      const featurePath = node.feature.filePath;
-      const scenarioName = node.scenario.name;
-      const line = node.kind === "outlineRow" ? node.example.line : node.scenario.line;
-      const nameForKey =
-        node.kind === "outlineRow"
-          ? `${node.scenario.name} · ${node.example.label}`
-          : node.scenario.name;
-      const key = scenarioHistoryKey(featurePath, line, nameForKey);
-      const view = buildScenarioHistoryView(deps.runService.getHistory(), key, {
-        featurePath,
-        scenarioName,
-      });
+      const projectKey = identityForExecutedTarget(deps.getProjectContext()?.testTarget)?.projectKey;
+      const request: ScenarioHistoryRequest = node.kind === "outlineRow"
+        ? {
+            kind: "row",
+            featurePath: node.feature.filePath,
+            scenarioLine: node.scenario.line,
+            scenarioName: node.scenario.name,
+            rowIndex: node.example.rowIndex,
+            headers: node.example.headers,
+            values: node.example.values,
+            projectKey,
+          }
+        : {
+            kind: node.scenario.isOutline ? "outline" : "scenario",
+            featurePath: node.feature.filePath,
+            scenarioLine: node.scenario.line,
+            scenarioName: node.scenario.name,
+            projectKey,
+          };
+      const view = buildScenarioHistoryView(deps.runService.getHistory(), request);
       if (view.rows.length === 0) {
-        void vscode.window.showInformationMessage(deps.tr("scenarioHistory.empty"));
+        void vscode.window.showInformationMessage(deps.tr(scenarioHistoryAbsenceKey(view.absence)));
         return;
       }
-      if (view.usedParentFallback) {
-        void vscode.window.showInformationMessage(deps.tr("scenarioHistory.parentNote"));
-      }
+      const openLine = node.kind === "outlineRow" ? node.example.line : node.scenario.line;
+      const titleName = node.kind === "outlineRow" ? node.example.label : node.scenario.name;
+      const titleKey = node.kind === "outlineRow" ? "scenarioHistory.rowTitle" : "scenarioHistory.title";
       const picks = [
         {
           label: `$(file) ${deps.tr("scenarioHistory.openFeature")}`,
-          description: path.basename(view.featurePath),
+          description: path.basename(node.feature.filePath),
           action: "open" as const,
         },
         ...view.rows.map((row) => ({
-          label: formatScenarioHistoryPickLabel(row),
+          label: formatScenarioHistoryPickLabel(
+            row,
+            row.tally ? formatOutlineHistoryTally(row.tally, deps.tr) : undefined,
+          ),
           description: row.durationMs !== undefined ? formatDuration(row.durationMs, "auto") : undefined,
-          detail: row.errorSnippet,
+          detail: scenarioHistoryDetail(row, deps.tr),
           action: "noop" as const,
           row,
         })),
       ];
       const selected = await vscode.window.showQuickPick(picks, {
-        title: deps.tr("scenarioHistory.title", { name: view.scenarioName }),
+        title: deps.tr(titleKey, { name: titleName }),
         placeHolder: deps.tr("scenarioHistory.placeholder"),
         matchOnDescription: true,
         matchOnDetail: true,
@@ -360,13 +405,7 @@ export function registerExtensionCommands(deps: RegisterCommandsDeps): vscode.Di
         return;
       }
       try {
-        const uri = vscode.Uri.file(view.featurePath);
-        const doc = await vscode.workspace.openTextDocument(uri);
-        const openLine = Math.max(0, (view.scenarioLine || line) - 1);
-        const position = new vscode.Position(openLine, 0);
-        const range = new vscode.Range(position, position);
-        const editor = await vscode.window.showTextDocument(doc, { selection: range });
-        editor.revealRange(range, vscode.TextEditorRevealType.InCenter);
+        await openFeatureAtLine(node.feature.filePath, openLine);
       } catch {
         void vscode.window.showWarningMessage(deps.tr("toast.unmappedOpenFailed"));
       }
