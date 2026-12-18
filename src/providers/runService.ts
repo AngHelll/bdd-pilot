@@ -631,6 +631,20 @@ export class RunService {
     this.rememberEffectiveCommand(req.settings.dotnetPath, buildArgs(dotnetReq, argsOptions), "debug");
 
     const controller = new AbortController();
+    // The Test Explorer token aborts req.signal. Forward that abort to this
+    // controller only, and drop the listener when the process settles.
+    const requestSignal = req.signal;
+    const onRequestAbort = (): void => {
+      controller.abort();
+    };
+    if (requestSignal?.aborted) {
+      controller.abort();
+    } else if (requestSignal) {
+      requestSignal.addEventListener("abort", onRequestAbort);
+    }
+    const detachRequestAbort = (): void => {
+      requestSignal?.removeEventListener("abort", onRequestAbort);
+    };
     if (isTraceEnabled()) {
       const controllerId = trackController(controller, {
         operationId: operationIdFrom(req.signal),
@@ -686,6 +700,7 @@ export class RunService {
     };
 
     const settle = (): void => {
+      detachRequestAbort();
       if (this.pendingDebug === pending) {
         this._onDebugEnded.fire();
       }

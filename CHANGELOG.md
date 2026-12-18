@@ -6,6 +6,17 @@ Versioning: [Semver](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.91.0] — 2026-12-18
+
+### Changed
+- **Cancel** — Cancel during a Test Explorer debug stops that debug process. Cancel again during the same debug repeats that stop. A normal run still stops on the first Cancel and releases the lock on the second, so another run can start while the first process is finishing. Stop in Test Explorer still stops the run it belongs to.
+- **The run on screen** — A run that no longer holds the lock does not paint its results, progress, or feedback over the run that holds the lock. It still closes its own Test Explorer run. The lock of the later run stays in place.
+- **History** — A run that lost the lock can still be stored when it finishes. The history row, the last session, and the completion event follow that finish. They are not reduced to whichever request was newest.
+
+### Unchanged
+- **Public run API** — `apiVersion` stays 1. Debug cancellation and this separation between the lock and history stay inside Pilot. `getLastRun()`, `getRunHistory()`, and the completion events do not gain fields.
+- **What this release does not change** — Ending a debug session can still write that session's result onto the Test Explorer run that was waiting for it. Cancel does not add a new guarantee for every moment before the process exists. An older run that finishes later can still become the last session. Assembly freshness, enterprise confirmation, reconciliation limits, the flaky rate, and a structured list of capabilities for agents are unchanged.
+
 ## [1.90.0] — 2026-12-12
 
 ### Added

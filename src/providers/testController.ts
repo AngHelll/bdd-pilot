@@ -444,7 +444,8 @@ export function createManagedController(deps: ControllerDeps): ManagedController
       project.discoveryRoot,
       deps.getDomains(),
     );
-    // Same controller owns the lock and the process — Pilot Cancel reaches the process.
+    // Native Stop aborts this invocation's lock. A normal run listens to it.
+    // Debug listens to the controller in runDebug, which forwards this abort.
     const signal = lock;
     if (operationId) {
       trackController(signal, { operationId, role: debug ? "debug" : "run" });
@@ -612,6 +613,11 @@ export function createManagedController(deps: ControllerDeps): ManagedController
         return;
       }
 
+      if (isStaleRun("results")) {
+        run.end();
+        return;
+      }
+
       applyRunResults({
         run,
         scenarioItems,
@@ -643,8 +649,10 @@ export function createManagedController(deps: ControllerDeps): ManagedController
         summary: result.summary,
       });
     } catch (err) {
-      const message = new vscode.TestMessage(String(err));
-      scenarioItems.forEach((i) => run.errored(i, message));
+      if (!isStaleRun("results")) {
+        const message = new vscode.TestMessage(String(err));
+        scenarioItems.forEach((i) => run.errored(i, message));
+      }
     } finally {
       if (evidenceToken !== undefined) {
         deps.outcomeStore.abandonExclusiveWrite(evidenceToken);

@@ -686,6 +686,11 @@ export function createRunExecutor(deps: RunExecutionDeps) {
             return;
           }
 
+          if (isStaleRun("results")) {
+            closeEvidence(undefined, false);
+            return;
+          }
+
           if (result.summary) {
             deps.applyRunSummaryToTree(result.summary, runTargets, {
               rawFilter: !!opts?.rawFilter,
@@ -703,13 +708,15 @@ export function createRunExecutor(deps: RunExecutionDeps) {
           deps.persistHistory();
         } catch (err) {
           writeRunTerminal(`\n[bdd-pilot] Error: ${String(err)}\n`);
-          deps.notifyPostRunFeedback({
-            canceled: false,
-            debug: false,
-            outputBuffer: String(err),
-            exitCode: 1,
-            fallbackMessage: `BDD Pilot: ${String(err)}`,
-          });
+          if (!isStaleRun("results")) {
+            deps.notifyPostRunFeedback({
+              canceled: false,
+              debug: false,
+              outputBuffer: String(err),
+              exitCode: 1,
+              fallbackMessage: `BDD Pilot: ${String(err)}`,
+            });
+          }
         } finally {
           closeEvidence(undefined, false);
           clearQuietTimer();

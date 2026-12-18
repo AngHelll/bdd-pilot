@@ -11,6 +11,8 @@ import type { DomainGroup, FeatureInfo, OutlineExample, ScenarioInfo } from "../
 import { isTraceEnabled, resetTraceState, startTraceSession } from "../core/observability/lifecycleTrace";
 import type { RunTarget } from "../core/runner/runTarget";
 import { PROGRESS_QUIET_AFTER_MS, type LiveProgressState, type TestCompletionEvent } from "../core/runner/liveProgress";
+import { scenarioKey } from "../core/runner/runScope";
+import { OutcomeStore } from "../providers/outcomeStore";
 import {
   abortOwnedRun,
   acquireManagedRunLock,
@@ -78,6 +80,8 @@ interface Harness {
   calls: string[];
   feedback: PostRunFeedbackRequest[];
   executions: RunRequest[];
+  store: OutcomeStore;
+  evidenceKey: string;
   preflight: (req: RunRequest) => Promise<PreflightResult>;
   execute: (req: RunRequest) => Promise<RunServiceResult>;
   run: (target?: RunTarget | RunTarget[]) => Promise<void>;
@@ -87,6 +91,10 @@ function createHarness(options?: {
   domains?: DomainGroup[];
   onClearResults?: (state: RunOwnershipState) => void;
   acquireKnowledge?: (input: AcquireProjectKnowledgeInput) => Promise<ProjectSnapshot>;
+  /** Wires the real OutcomeStore behind the tree-provider evidence methods. */
+  trackEvidence?: boolean;
+  /** Invoked only if the executor paints. Used to show a skipped paint does not write the store. */
+  onApplySummary?: (store: OutcomeStore) => void;
 }): Harness {
   const feature = featureIn(tempDir);
   const domains: DomainGroup[] = options?.domains ?? [{ name: "Orders", features: [feature] }];
@@ -102,6 +110,8 @@ function createHarness(options?: {
     calls: [],
     feedback: [],
     executions: [],
+    store: new OutcomeStore(),
+    evidenceKey: scenarioKey(feature, scenario),
     preflight: async () => ({ proceed: true }),
     execute: async () => ({ exitCode: 0, canceled: false, trxPath: "", outputBuffer: "" }),
     run: async () => undefined,
@@ -125,6 +135,22 @@ function createHarness(options?: {
       options?.onClearResults?.(harness.state);
     },
     applyLiveResult: note("applyLiveResult"),
+    ...(options?.trackEvidence
+      ? {
+          beginOutcomeEvidence: () => {
+            harness.calls.push("beginOutcomeEvidence");
+            return harness.store.beginExclusiveWrite();
+          },
+          commitOutcomeEvidence: (token: number, evidence: Parameters<OutcomeStore["commitExclusiveEvidence"]>[1], executionId?: string) => {
+            harness.calls.push("commitOutcomeEvidence");
+            return harness.store.commitExclusiveEvidence(token, evidence, executionId);
+          },
+          abandonOutcomeEvidence: (token: number) => {
+            harness.calls.push("abandonOutcomeEvidence");
+            harness.store.abandonExclusiveWrite(token);
+          },
+        }
+      : {}),
   };
   const deps: RunExecutionDeps = {
     context: {} as vscode.ExtensionContext,
@@ -145,7 +171,10 @@ function createHarness(options?: {
     refreshUi: () => undefined,
     getProjectContext: () => project,
     selectProject: async () => true,
-    applyRunSummaryToTree: note("applyRunSummaryToTree"),
+    applyRunSummaryToTree: () => {
+      harness.calls.push("applyRunSummaryToTree");
+      options?.onApplySummary?.(harness.store);
+    },
     notifyPostRunFeedback: (request) => {
       harness.feedback.push(request);
     },
@@ -175,6 +204,34 @@ function forceUnlockAndStartNewRun(state: RunOwnershipState): AbortController {
 function staleSkips(phase: string): number {
   return events.filter((e) => e.event === "run.stale.skipped" && e.phase === phase).length;
 }
+
+/** Composition double: a finished RunService result. Not an Extension Host reproduction. */
+function shapedResult(failed: number): RunServiceResult {
+  return {
+    exitCode: failed === 0 ? 0 : 1,
+    canceled: false,
+    trxPath: "",
+    outputBuffer: "",
+    summary: {
+      total: 1,
+      passed: failed === 0 ? 1 : 0,
+      failed,
+      skipped: 0,
+      results: [],
+      source: "trx",
+    } as RunServiceResult["summary"],
+    publication: { publication: "partial-live" },
+  };
+}
+
+const OPERATIONAL_AFTER_LOSS = [
+  "applyRunSummaryToTree",
+  "persistHistory",
+  "commitOutcomeEvidence",
+  "setActiveLiveProgress",
+  "applyLiveResult",
+  "scheduleProgressSummaryRefresh",
+] as const;
 
 describe("createRunExecutor — run ownership (Hardening 002/003)", { concurrency: false }, () => {
   before(() => {
@@ -573,5 +630,162 @@ describe("createRunExecutor — run ownership (Hardening 002/003)", { concurrenc
     assert.strictEqual(h.feedback.length, 1);
     assert.strictEqual(h.feedback[0].canceled, true);
     assert.ok(!h.calls.includes("persistHistory"));
+  });
+
+  describe("006.B operational ownership", () => {
+    function armStale(h: Harness): AbortController {
+      const newer = forceUnlockAndStartNewRun(h.state);
+      h.store.beginExclusiveWrite();
+      h.store.set(h.evidenceKey, "failed");
+      return newer;
+    }
+
+    function assertNoOperationalEffects(h: Harness, callsBefore: number, newer: AbortController): void {
+      const later = h.calls.slice(callsBefore);
+      for (const name of OPERATIONAL_AFTER_LOSS) {
+        assert.ok(!later.includes(name), name);
+      }
+      assert.deepStrictEqual(h.feedback, []);
+      assert.strictEqual(h.store.get(h.evidenceKey), "failed");
+      assert.strictEqual(h.store.hasOpenExclusiveWrite(), true);
+      assert.strictEqual(h.state.activeRun, newer);
+      assert.strictEqual(newer.signal.aborted, false);
+      assert.ok(later.includes("abandonOutcomeEvidence"));
+      assert.strictEqual(staleSkips("results"), 1);
+    }
+
+    it("a late successful result after force-unlock does not paint, commit, or notify", async () => {
+      const h = createHarness({
+        trackEvidence: true,
+        onApplySummary: (store) => store.set(h.evidenceKey, "passed"),
+      });
+      const result = deferred<RunServiceResult>();
+      h.execute = () => result.promise;
+      const done = h.run();
+      await flushPromises();
+      const callsBefore = h.calls.length;
+      const newer = armStale(h);
+      result.resolve(shapedResult(0));
+      await done;
+      assertNoOperationalEffects(h, callsBefore, newer);
+    });
+
+    it("a late failed non-canceled result after force-unlock does not paint", async () => {
+      const h = createHarness({
+        trackEvidence: true,
+        onApplySummary: (store) => store.set(h.evidenceKey, "passed"),
+      });
+      const result = deferred<RunServiceResult>();
+      h.execute = () => result.promise;
+      const done = h.run();
+      await flushPromises();
+      const callsBefore = h.calls.length;
+      const newer = armStale(h);
+      result.resolve(shapedResult(1));
+      await done;
+      assertNoOperationalEffects(h, callsBefore, newer);
+      assert.ok(!h.feedback.some((item) => item.exitCode === 1));
+    });
+
+    it("a late exception after force-unlock does not notify and leaves the new lock", async () => {
+      const h = createHarness({ trackEvidence: true });
+      const result = deferred<RunServiceResult>();
+      h.execute = () => result.promise;
+      const done = h.run();
+      await flushPromises();
+      const callsBefore = h.calls.length;
+      const newer = armStale(h);
+      result.reject(new Error("spawn failed"));
+      await done;
+      assertNoOperationalEffects(h, callsBefore, newer);
+      assert.ok(host.terminalText.join("").includes("spawn failed"));
+    });
+
+    it("a late canceled result after force-unlock does not paint", async () => {
+      const h = createHarness({ trackEvidence: true });
+      const result = deferred<RunServiceResult>();
+      h.execute = () => result.promise;
+      const done = h.run();
+      await flushPromises();
+      const callsBefore = h.calls.length;
+      const newer = armStale(h);
+      result.resolve(canceledResult);
+      await done;
+      assertNoOperationalEffects(h, callsBefore, newer);
+    });
+
+    it("late progress after force-unlock is not published, including when the result is successful", async () => {
+      const h = createHarness({
+        trackEvidence: true,
+        onApplySummary: (store) => store.set(h.evidenceKey, "passed"),
+      });
+      const result = deferred<RunServiceResult>();
+      h.execute = () => result.promise;
+      const done = h.run();
+      await flushPromises();
+      h.executions[0].onProgress!(progressState(0));
+      assert.ok(h.calls.includes("setActiveLiveProgress"));
+      const callsBefore = h.calls.length;
+      const newer = armStale(h);
+      h.executions[0].onProgress!(progressState(1), event());
+      result.resolve(shapedResult(0));
+      await done;
+      assertNoOperationalEffects(h, callsBefore, newer);
+      assert.strictEqual(staleSkips("progress"), 1);
+    });
+
+    it("an owned successful result paints, commits evidence, notifies, and releases", async () => {
+      const h = createHarness({ trackEvidence: true });
+      h.execute = async () => shapedResult(0);
+      await h.run();
+      assert.ok(h.calls.includes("applyRunSummaryToTree"));
+      assert.ok(h.calls.includes("commitOutcomeEvidence"));
+      assert.ok(h.calls.includes("persistHistory"));
+      assert.ok(!h.calls.includes("abandonOutcomeEvidence"));
+      assert.strictEqual(h.store.evidence()?.kind, "run");
+      assert.strictEqual(h.feedback.length, 1);
+      assert.strictEqual(h.feedback[0].canceled, false);
+      assert.strictEqual(h.feedback[0].exitCode, 0);
+      assert.strictEqual(h.state.activeRun, undefined);
+      assert.strictEqual(events.filter((entry) => entry.event === "run.stale.skipped").length, 0);
+    });
+
+    it("an owned failed result paints and notifies", async () => {
+      const h = createHarness({ trackEvidence: true });
+      h.execute = async () => shapedResult(1);
+      await h.run();
+      assert.ok(h.calls.includes("applyRunSummaryToTree"));
+      assert.ok(h.calls.includes("persistHistory"));
+      assert.strictEqual(h.feedback.length, 1);
+      assert.strictEqual(h.feedback[0].canceled, false);
+      assert.strictEqual(h.feedback[0].exitCode, 1);
+      assert.strictEqual(h.state.activeRun, undefined);
+    });
+
+    it("an owned exception notifies, abandons its evidence, and releases", async () => {
+      const h = createHarness({ trackEvidence: true });
+      h.execute = () => Promise.reject(new Error("spawn failed"));
+      await h.run();
+      assert.ok(!h.calls.includes("applyRunSummaryToTree"));
+      assert.ok(!h.calls.includes("commitOutcomeEvidence"));
+      assert.ok(h.calls.includes("abandonOutcomeEvidence"));
+      assert.strictEqual(h.feedback.length, 1);
+      assert.strictEqual(h.feedback[0].canceled, false);
+      assert.strictEqual(h.feedback[0].exitCode, 1);
+      assert.ok(String(h.feedback[0].fallbackMessage).includes("spawn failed"));
+      assert.strictEqual(h.state.activeRun, undefined);
+    });
+
+    it("an owned cancellation notifies once and releases", async () => {
+      const h = createHarness({ trackEvidence: true });
+      h.execute = async () => canceledResult;
+      await h.run();
+      assert.ok(h.calls.includes("applyRunSummaryToTree"));
+      assert.ok(!h.calls.includes("persistHistory"));
+      assert.ok(h.calls.includes("abandonOutcomeEvidence"));
+      assert.strictEqual(h.feedback.length, 1);
+      assert.strictEqual(h.feedback[0].canceled, true);
+      assert.strictEqual(h.state.activeRun, undefined);
+    });
   });
 });

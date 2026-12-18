@@ -82,9 +82,16 @@ describe("formatRunCanceledLine", () => {
 });
 
 describe("resolveCancelIntent", () => {
-  it("prefers abort when a run lock is held", () => {
+  it("aborts a normal run lock when debug is inactive", () => {
     assert.strictEqual(resolveCancelIntent({ hasActiveRun: true, debugActive: false }), "abort");
-    assert.strictEqual(resolveCancelIntent({ hasActiveRun: true, debugActive: true }), "abort");
+  });
+
+  it("stops debug before the lock, including a second Cancel", () => {
+    assert.strictEqual(resolveCancelIntent({ hasActiveRun: true, debugActive: true }), "stopDebug");
+    assert.strictEqual(
+      resolveCancelIntent({ hasActiveRun: true, runAlreadyAborted: true, debugActive: true }),
+      "stopDebug",
+    );
   });
 
   it("force-unlocks when the run was already aborted", () => {

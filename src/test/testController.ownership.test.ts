@@ -19,6 +19,7 @@ import {
   releaseManagedRunLock,
   type RunOwnershipState,
 } from "../core/runner/runOwnership";
+import type { ReconciliationReport } from "../core/results/reconciliation";
 import { scenarioKey } from "../core/runner/runScope";
 import { OutcomeStore } from "../providers/outcomeStore";
 import type { RunRequest, RunService, RunServiceResult } from "../providers/runService";
@@ -268,5 +269,155 @@ describe("Test Explorer runHandler — run ownership (Hardening 002)", { concurr
       { kind: "list-tests", status: "not-applicable" },
     ]);
     await settle(h, run, { ...canceledResult, canceled: false, exitCode: 0 });
+  });
+
+  describe("006.B operational ownership", () => {
+    function reconciled(outcome: "passed" | "failed", key: string): RunServiceResult {
+      const failed = outcome === "failed" ? 1 : 0;
+      const report: ReconciliationReport = {
+        version: 1,
+        evidence: "accepted-trx",
+        integrity: "complete",
+        scope: "known",
+        canceled: false,
+        sourceReview: "unchanged",
+        counts: { passed: failed === 0 ? 1 : 0, failed, skipped: 0, total: 1 },
+        items: [{ attribution: "demonstrated", scope: "in-scope", key, outcome }],
+      };
+      return {
+        exitCode: failed === 0 ? 0 : 1,
+        canceled: false,
+        trxPath: "",
+        outputBuffer: "",
+        summary: {
+          total: 1,
+          passed: failed === 0 ? 1 : 0,
+          failed,
+          skipped: 0,
+          results: failed === 0 ? [] : [{ outcome: "failed" }],
+          source: "trx",
+        } as RunServiceResult["summary"],
+        reconciliation: report,
+        publication: { publication: "partial-live" },
+      };
+    }
+
+    function published(run: FakeTestRun): string[] {
+      return run.calls.filter((call) => call.kind !== "started" && call.kind !== "end").map((call) => call.kind);
+    }
+
+    it("a late successful result after force-unlock does not publish on the TestRun or the store", async () => {
+      const h = createHarness();
+      const { run } = await h.start();
+      const newer = forceUnlockAndStartNewRun(h.state);
+      const open = h.store.beginExclusiveWrite();
+      h.store.set(h.key, "failed");
+      await settle(h, run, reconciled("passed", h.key));
+      assert.strictEqual(h.store.get(h.key), "failed");
+      assert.strictEqual(h.store.hasOpenExclusiveWrite(), true);
+      assert.notStrictEqual(open, 0);
+      assert.deepStrictEqual(published(run), []);
+      assert.ok(run.calls.some((call) => call.kind === "end"));
+      assert.strictEqual(h.resultsApplied, 0);
+      assert.deepStrictEqual(h.feedback, []);
+      assert.strictEqual(h.state.activeRun, newer);
+      assert.strictEqual(newer.signal.aborted, false);
+      assert.strictEqual(staleSkips("results"), 1);
+    });
+
+    it("a late failed non-canceled result after force-unlock does not publish", async () => {
+      const h = createHarness();
+      const { run } = await h.start();
+      const newer = forceUnlockAndStartNewRun(h.state);
+      h.store.set(h.key, "passed");
+      await settle(h, run, reconciled("failed", h.key));
+      assert.strictEqual(h.store.get(h.key), "passed");
+      assert.deepStrictEqual(published(run), []);
+      assert.strictEqual(h.resultsApplied, 0);
+      assert.deepStrictEqual(h.feedback, []);
+      assert.strictEqual(h.state.activeRun, newer);
+    });
+
+    it("a late exception after force-unlock does not errored the TestRun and keeps the new lock", async () => {
+      const h = createHarness();
+      const { run } = await h.start();
+      const newer = forceUnlockAndStartNewRun(h.state);
+      h.results.at(-1)!.reject(new Error("spawn failed"));
+      await run.ended;
+      await flushPromises();
+      assert.deepStrictEqual(published(run), []);
+      assert.ok(run.calls.some((call) => call.kind === "end"));
+      assert.deepStrictEqual(h.feedback, []);
+      assert.strictEqual(h.state.activeRun, newer);
+      assert.strictEqual(newer.signal.aborted, false);
+      assert.strictEqual(staleSkips("results"), 1);
+    });
+
+    it("a late canceled result and late progress leave the newer outcome in place", async () => {
+      const h = createHarness();
+      const { run } = await h.start();
+      const newer = forceUnlockAndStartNewRun(h.state);
+      h.store.set(h.key, "failed");
+      h.executions[0].onProgress!(progress(1), passedEvent);
+      await settle(h, run, {
+        ...canceledResult,
+        summary: { total: 1, passed: 1, failed: 0, skipped: 0, results: [], source: "trx" } as never,
+      });
+      assert.strictEqual(h.store.get(h.key), "failed");
+      assert.deepStrictEqual(published(run), []);
+      assert.strictEqual(h.resultsApplied, 0);
+      assert.deepStrictEqual(h.feedback, []);
+      assert.strictEqual(h.state.activeRun, newer);
+      assert.strictEqual(staleSkips("progress"), 1);
+      assert.strictEqual(staleSkips("results"), 1);
+    });
+
+    it("an owned successful result publishes, notifies, and releases", async () => {
+      const h = createHarness();
+      const { run } = await h.start();
+      await settle(h, run, reconciled("passed", h.key));
+      assert.strictEqual(h.store.get(h.key), "passed");
+      assert.ok(published(run).includes("passed"));
+      assert.strictEqual(h.resultsApplied, 1);
+      assert.strictEqual(h.feedback.length, 1);
+      assert.strictEqual(h.feedback[0].canceled, false);
+      assert.strictEqual(h.feedback[0].exitCode, 0);
+      assert.strictEqual(h.store.evidence()?.kind, "run");
+      assert.strictEqual(h.state.activeRun, undefined);
+      assert.strictEqual(events.filter((entry) => entry.event === "run.stale.skipped").length, 0);
+    });
+
+    it("an owned failed result publishes and notifies", async () => {
+      const h = createHarness();
+      const { run } = await h.start();
+      await settle(h, run, reconciled("failed", h.key));
+      assert.strictEqual(h.store.get(h.key), "failed");
+      assert.ok(published(run).includes("failed"));
+      assert.strictEqual(h.feedback.length, 1);
+      assert.strictEqual(h.feedback[0].exitCode, 1);
+      assert.strictEqual(h.state.activeRun, undefined);
+    });
+
+    it("an owned exception errored its TestRun and releases", async () => {
+      const h = createHarness();
+      const { run } = await h.start();
+      h.results.at(-1)!.reject(new Error("spawn failed"));
+      await run.ended;
+      await flushPromises();
+      assert.ok(published(run).includes("errored"));
+      assert.deepStrictEqual(h.feedback, []);
+      assert.strictEqual(h.state.activeRun, undefined);
+    });
+
+    it("an owned cancellation notifies and releases", async () => {
+      const h = createHarness();
+      const { run, token } = await h.start();
+      token.cancel();
+      await settle(h, run, canceledResult);
+      assert.strictEqual(h.feedback.length, 1);
+      assert.strictEqual(h.feedback[0].canceled, true);
+      assert.strictEqual(h.state.activeRun, undefined);
+      assert.strictEqual(events.filter((entry) => entry.event === "run.stale.skipped").length, 0);
+    });
   });
 });

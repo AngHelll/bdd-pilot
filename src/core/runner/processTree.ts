@@ -77,11 +77,13 @@ export function resolveCancelIntent(input: {
   runAlreadyAborted?: boolean;
   debugActive: boolean;
 }): CancelIntent {
-  if (input.hasActiveRun) {
-    return input.runAlreadyAborted ? "forceUnlock" : "abort";
-  }
+  // The debug process listens to the controller created in runDebug, not to the
+  // Test Explorer lock. Cancel must reach that signal before the lock.
   if (input.debugActive) {
     return "stopDebug";
+  }
+  if (input.hasActiveRun) {
+    return input.runAlreadyAborted ? "forceUnlock" : "abort";
   }
   return "none";
 }

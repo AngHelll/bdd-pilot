@@ -55,7 +55,7 @@ Pilot works **alongside** Test Explorer, not instead of it: Test Explorer for un
 - **CodeLens** Run / Debug above each Feature, Scenario, and Scenario Outline example row.
 - **Native Test Explorer** integration with Run and Debug profiles.
 - **Search** the tree by name, tag, or path, then **Run filtered**.
-- **Re-run failed**, saved **execution profiles**, and **Cancel**. Cancel stops the `dotnet test` process of a Pilot run and of a Test Explorer run. A second Cancel releases the lock so another run can start while the first process is still finishing.
+- **Re-run failed**, saved **execution profiles**, and **Cancel**. Cancel stops the `dotnet test` process of a Pilot run and of a Test Explorer run. Cancel during a Test Explorer debug stops that debug, and Cancel again during the same debug repeats that stop. A second Cancel of a normal run releases the lock so another run can start while the first process is still finishing. A run that no longer holds the lock does not paint its results or feedback over the run that does. The finished run can still be kept in history. History stays the run that finished, including an older run that finishes later.
 - **Copy effective command** gives you the exact `dotnet test …` Pilot ran, ready for CI or a terminal.
 
 ### Results you can act on
